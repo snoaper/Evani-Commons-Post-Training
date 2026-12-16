@@ -1,0 +1,217 @@
+diff --git a/crates/evani-procedural-lib/src/stony_scar.rs b/crates/evani-procedural-lib/src/stony_scar.rs
+index 47402de1558a4fabd06aefaab9e896a1d9e49773..8e0f68535e967156798afb8891731f5e28c2c7f5 100644
+--- a/crates/evani-procedural-lib/src/stony_scar.rs
++++ b/crates/evani-procedural-lib/src/stony_scar.rs
+@@ -153,7 +153,9 @@ pub mod photoreal {
+     /// blue 17 against 25): lighter and warmer, a neutral grey-brown.
+     /// Round 4 (measured red over blue 30-39 against the reference's
+     /// 18-28: olive): greyer.
+-    pub const STONE: [u8; 3] = [78, 73, 66];
++    /// Round 5 (review: "too cold and pale-blotchy (R-B 14-16 vs 25-28)"):
++    /// a warmer grey-brown again.
++    pub const STONE: [u8; 3] = [82, 74, 63];
+     /// The stone's weathering (sRGB): brown iron and soil stains (the paint's
+     /// colour B, its dark cloud) and pale grey-green crusts of lichen (colour
+     /// C, its pale cloud), in place of the generator's dark and pale mineral
+@@ -161,8 +163,8 @@ pub mod photoreal {
+     /// "a cold teal tint on a few rocks"; "lichen yellow-grey and pale"):
+     /// the stains a darker grey-brown (also the dark grains), the lichen a
+     /// warmer yellow-grey.
+-    pub const STAIN: [u8; 3] = [72, 65, 58];
+-    pub const LICHEN: [u8; 3] = [140, 136, 122];
++    pub const STAIN: [u8; 3] = [80, 66, 52];
++    pub const LICHEN: [u8; 3] = [130, 126, 108];
+     /// The bank's own noise seed.
+     pub const SEED: u32 = 0x5c47_0147;
+ 
+@@ -304,7 +306,10 @@ pub mod photoreal {
+     /// little broader, so the crest's plates rise out of a bedrock hump.
+     fn mound(x: f32, z: f32, lay: &Lay) -> f32 {
+         let (d, s) = rib_near(x, z, lay);
+-        let h = 0.16 * (1.0 - 0.7 * s) * (1.0 - smoothstep(0.85, 1.0, s));
++        // Round 5 (review: "the back soil hump peaks within 8 px of the frame
++        // top ... in the reference the crest rocks, not the soil, are the
++        // highest point"): 7 cm lower at the crest.
++        let h = (0.16 * (1.0 - 0.7 * s) - 0.07 * (1.0 - smoothstep(0.0, 0.4, s))) * (1.0 - smoothstep(0.85, 1.0, s));
+         h * (-(d / 0.34).powi(2)).exp()
+     }
+ 
+@@ -394,9 +399,13 @@ pub mod photoreal {
+         let (wx, wz) = noise::warp(x, z, SEED ^ 0x41, 1.4, 0.05);
+         let t = wx * across[0] + wz * across[1];
+         let s = wx * down[0] + wz * down[1];
+-        let r = noise::fbm(t * 6.0, s * 0.9, SEED ^ 0x42, 3, 2.0, 0.5);
+-        let ch = 1.0 - smoothstep(0.0, 0.16, r.abs());
+-        -lay.rills * 0.3 * ch * ch * (3.0 - 2.0 * ch)
++        // Round 5 (review: "smeared, stretched streaks" in the gullies, "the
++        // rills are hard to read from view 0"): broader (a third fewer
++        // across, each a third wider: thin runnels drew wavy streaks on the
++        // 3 cm grid) and a third deeper.
++        let r = noise::fbm(t * 4.2, s * 0.9, SEED ^ 0x42, 3, 2.0, 0.5);
++        let ch = 1.0 - smoothstep(0.0, 0.22, r.abs());
++        -lay.rills * 0.4 * ch * ch * (3.0 - 2.0 * ch)
+     }
+ 
+     /// How much the cut edges have crumbled away at plan point (x, z) (m).
+@@ -812,7 +821,7 @@ pub mod photoreal {
+     /// each rock only warmer, never cooler.
+     fn stone_paint(s: Surface, r: &Rock) -> Surface {
+         let lum = 0.74 + 0.4 * sh::rnd(r.seed, 1, 61);
+-        let warm = sh::rnd(r.seed, 2, 62) * 0.05;
++        let warm = 0.02 + sh::rnd(r.seed, 2, 62) * 0.05;
+         let lin = |c: [u8; 3], f: f32| {
+             let l = c.map(srgb_to_linear);
+             [l[0] * f * (1.0 + warm), l[1] * f, l[2] * f * (1.0 - warm)]
+@@ -824,7 +833,9 @@ pub mod photoreal {
+             .number(3, 0.12)
+             .number(4, 0.3)
+             .number(5, 0.0)
+-            .number(6, 0.3 + 0.2 * sh::rnd(r.seed, 3, 63))
++            // Round 5 (review: "large white blotches read as granite or
++            // concrete"): the lichen and stain cloud fainter.
++            .number(6, 0.14 + 0.1 * sh::rnd(r.seed, 3, 63))
+     }
+ 
+     /// `m` shaded crisp along its sharp edges: each triangle on corners of
+@@ -1046,34 +1057,65 @@ pub mod photoreal {
+     /// face too red"), with small grey stones of about 2 cm set in it (and
+     /// the bigger ones as geometry, [`chip_paints`]) and a stronger mottle,
+     /// so the face reads granular.
++    ///
++    /// Round 5 (review of round 4: "the whole top is still an even carpet of
++    /// small pale granules ... loose grit"; "the reference's dry dirt has a
++    /// compacted, dusty skin, with smoother worn ground between the rills
++    /// and fine gravel pressed in"): a dry soil's surface seals into a
++    /// compact crust once rain has washed its loose crumbs away (soil-crust
++    /// guides). So the bank's crumb is finer ([`CRUMB`]: its grains under a
++    /// pixel in the reference view, where they average out, its lumps and
++    /// crumbs still there close up) and, over most of it, compact (clump
++    /// just over 0.8: few pores, low lumps); on the worn track and in dusty
++    /// patches it is a little paler and greyer, with fine gravel of about a
++    /// centimetre pressed into it (the ground recipe's stones, in a grey
++    /// brown). The loose crumb (clump near 1: hollows and pores) stays where
++    /// loose soil lies: the margins, round the rocks (the soil banked
++    /// against them), the gullies' walls and loose patches ([`LOOSE`]), and
++    /// the darker damp patches. The four tones: the compact earth, the
++    /// dusty gravelly track, the loose crumb, the damp crumb. (A plain,
++    /// crumbless skin read as smooth mud with pale dots, its edges blocky
++    /// against the crumb.) Every tone's third colour (the stones' pale
++    /// share) is the gravel's own, so no stone shows as a pale bead.
+     fn soil_paints(paint: &Surface) -> ([Surface; 4], Surface) {
+         let lin = |c: [u8; 3]| c.map(srgb_to_linear);
+         let a = lin(EARTH);
+-        let top = paint.set_colour(0, a).set_colour(1, lin(GRAIN)).number(6, 0.9).number(7, CRUMB);
+-        let tone = |f: [f32; 3]| top.tint([a[0] * f[0], a[1] * f[1], a[2] * f[2]]);
+-        let dust = tone([1.07, 1.09, 1.12]).number(6, 0.86);
+-        let pale = tone([1.13, 1.15, 1.18]).number(6, 0.84);
++        let g = lin(GRAVEL);
++        let earth = paint.set_colour(0, a).set_colour(1, lin(GRAIN)).set_colour(2, g).number(6, 0.84).number(7, CRUMB);
++        let tone = |f: [f32; 3]| earth.tint([a[0] * f[0], a[1] * f[1], a[2] * f[2]]);
++        let dusty = tone([1.04, 1.06, 1.09]).set_colour(1, g).set_colour(2, g).number(1, 0.014).number(2, 0.22).number(6, 0.82);
++        let loose = earth.number(6, 0.94);
+         let damp = tone([0.76, 0.76, 0.76]).number(6, 0.95);
+-        let cut = paint.extras(0).set_colour(0, lin(CUT[0])).set_colour(1, lin(CUT[1])).number(1, 0.035).number(2, 0.14).number(6, 0.55);
+-        ([top, dust, pale, damp], cut)
++        let c = lin(CUT[1]);
++        let cut = paint.extras(0).set_colour(0, lin(CUT[0])).set_colour(1, c).set_colour(2, c).number(1, 0.018).number(2, 0.3).number(6, 0.3);
++        ([earth, dusty, loose, damp], cut)
+     }
+ 
++    /// The fine gravel pressed into the track (sRGB): a grey brown.
++    const GRAVEL: [u8; 3] = [98, 90, 80];
++    /// Where loose crumb lies in patches in the open (a noise threshold).
++    const LOOSE: f32 = 0.42;
++
+     /// The bank's dry earth and its crumb's pale grains (sRGB): the folded
+     /// loam's turf body (104, 83, 68) a little darker (the crumb's cool pores
+     /// and shade grey it, so the paint keeps its warmth);
+     /// the grains a grey-brown a step paler (the loam's own are 158, 117,
+     /// 93: a pink speckle under the studio key).
+-    const EARTH: [u8; 3] = [91, 73, 59];
++    const EARTH: [u8; 3] = [97, 78, 63];
+     const GRAIN: [u8; 3] = [118, 104, 92];
+-    /// The crumb's scale (the ground recipe's number 7: 1 + 49 x per m): 22
+-    /// per m, plates of 4.6 cm (round 3's 1, 50 per m, drew grains under a
+-    /// pixel: a sandy speckle).
+-    const CRUMB: f32 = 0.42;
++    /// The crumb's scale (the ground recipe's number 7: 1 + 49 x per m): 29
++    /// per m, plates of 3.4 cm (round 3's 1, 50 per m, drew a sandy speckle
++    /// in pale pink grains; round 4's 0.42, 22 per m, an even carpet of
++    /// granules, fine grain 21 to 24 against the reference's 14 to 17).
++    const CRUMB: f32 = 0.85;
+ 
+     /// The cut sides' paint (sRGB): a darker, greyer loam than the top's (a
+     /// cut through the bank, under the dry crust), and the grey stones set
+     /// in it.
+-    const CUT: [[u8; 3]; 2] = [[88, 76, 66], [80, 78, 75]];
++    /// Round 5 (review: "a blurred photo of lumps ... the reference's cut
++    /// faces are crumbly, with small sharp stones"): the mottle calmer and
++    /// many small dark stones of about 1.3 cm.
++    const CUT: [[u8; 3]; 2] = [[94, 80, 69], [68, 65, 61]];
+ 
+     /// The soil: its top (four tones: by how worn it is, and in pale dusty
+     /// and darker damp patches over the bank) and its four cut sides, the top
+@@ -1111,13 +1153,22 @@ pub mod photoreal {
+                 let patch = noise::fbm(x * 2.2 - 2.0, z * 2.2 + 1.1, SEED ^ 0x81, 3, 2.0, 0.55);
+                 let w = 0.3 * track(x, z, lay) + 0.55 * patch + 0.15 * noise::fbm(x * 7.0 + 0.6, z * 7.0 - 1.9, SEED ^ 0x82, 2, 2.0, 0.5);
+                 // Damp lingers in the gullies' floors.
+-                let damp = noise::fbm(x * 1.6 + 5.1, z * 1.6 - 3.3, SEED ^ 0x83, 3, 2.0, 0.55) - 0.35 * gullies(x, z, lay).1;
+-                let t = if w > 0.36 {
++                let (gd, gf) = gullies(x, z, lay);
++                let damp = noise::fbm(x * 1.6 + 5.1, z * 1.6 - 3.3, SEED ^ 0x83, 3, 2.0, 0.55) - 0.35 * gf;
++                // Round 5: loose crumb on the margins, banked round the
++                // rocks, on the gullies' walls and in patches; the compact
++                // skin elsewhere, dustier on the track.
++                let (u, v) = uv(x, z, lay);
++                let edge = !(0.06..=0.95).contains(&v) || !(0.03..=0.95).contains(&u);
++                let banked = berm(x, z, rocks, down) > 0.01;
++                let wall = gd > 0.012 && gf < 0.55;
++                let patchy = noise::fbm(x * 3.3 + 2.7, z * 3.3 - 0.9, SEED ^ 0x84, 2, 2.0, 0.5) > LOOSE;
++                let t = if damp < -0.2 {
++                    3
++                } else if edge || banked || wall || patchy {
+                     2
+-                } else if w > 0.16 {
++                } else if track(x, z, lay) > 0.55 || w > 0.3 {
+                     1
+-                } else if damp < -0.12 {
+-                    3
+                 } else {
+                     0
+                 };
+@@ -1211,7 +1262,8 @@ pub mod photoreal {
+     /// loose grains): lumps of 1.5 to 5 cm, a few flat faces each, a third
+     /// to a half in the soil, most on the margins, round the rocks and on
+     /// the rib, fewer on the worn track; each in the bank's earth or its
+-    /// damp tone (merged into those tones' tops, `tops[0]` and `tops[3]`).
++    /// damp tone (merged into the loose crumb's and the damp crumb's tops,
++    /// `tops[2]` and `tops[3]`).
+     fn clods(lay: &Lay, rocks: &[Rock], tops: &mut [Mesh; 4]) {
+         let [hx, hz] = half(lay);
+         let (ix, iz) = (hx - 0.04, hz - 0.04);
+@@ -1235,7 +1287,7 @@ pub mod photoreal {
+             let m = chip(SEED ^ 0xc1, i, size, false);
+             let height = geo::bounds(&m).1[1];
+             let placed = set_in(m, [x, z], sh::rnd(SEED ^ 0xc1, i, 5) * sh::TAU, 0.9, height * 0.4, height * (0.3 + 0.2 * sh::rnd(SEED ^ 0xc1, i, 6)), lay);
+-            let tone = if sh::rnd(SEED ^ 0xc1, i, 7) < 0.4 { 3 } else { 0 };
++            let tone = if sh::rnd(SEED ^ 0xc1, i, 7) < 0.4 { 3 } else { 2 };
+             if let Some(t) = tops.get_mut(tone) {
+                 geo::merge(t, &placed);
+             }
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs b/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
+index 46090797fc7455d7915e214c7fa30e1ddfd4af84..8a76cdc0156c1281e14665ed98bb055d54f358ad 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
+@@ -56,7 +56,11 @@ const FOV: f32 = 18.0;
+ /// spreading right and to the front) and the shadow half as deep
+ /// ([`SHADOW`], the shadow map's strength: measured 106 on the floor).
+ const SUN: f32 = -118.0;
+-const SUN_EL: f32 = 60.0;
++/// Round 5 (review: "the reference's shadow spreads further right and
++/// forward (floor 95 there vs the round's 135)"): the key lower, so the
++/// shadow reaches further (floor 108 to 117 there, the reference's 113 to
++/// 115; the soil's lit tone 100, the reference's 100).
++const SUN_EL: f32 = 44.0;
+ const SOFT: f32 = 25.0;
+ const SHADOW: f32 = 0.5;
+ const LIGHT: f32 = 6.6;

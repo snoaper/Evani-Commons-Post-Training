@@ -1,0 +1,412 @@
+diff --git a/crates/evani-material-nature/shaders/sea_field.wgsl b/crates/evani-material-nature/shaders/sea_field.wgsl
+index a10561fc5bfa8cf228ea6dd4c2213a18316ce944..a363fa6ee61667a676aac72275b6741c6380a0e3 100644
+--- a/crates/evani-material-nature/shaders/sea_field.wgsl
++++ b/crates/evani-material-nature/shaders/sea_field.wgsl
+@@ -438,6 +438,18 @@ fn fd_ggx_aniso(n: vec3<f32>, h: vec3<f32>, f: vec3<f32>, a: vec2<f32>) -> f32 {
+     return 1.0 / (PI * a.x * a.y * d * d);
+ }
+ 
++// Beckmann's distribution with the same two roughnesses (a.x along `f`,
++// a.y across it).
++fn fd_beck_aniso(n: vec3<f32>, h: vec3<f32>, f: vec3<f32>, a: vec2<f32>) -> f32 {
++    let tf = normalize(f - n * dot(n, f) + vec3<f32>(1e-6, 0.0, 0.0));
++    let ts = cross(n, tf);
++    let z = max(dot(h, n), 1e-3);
++    let x = dot(h, tf) / (a.x * z);
++    let y = dot(h, ts) / (a.y * z);
++    let z2 = z * z;
++    return exp(-(x * x + y * y)) / (PI * a.x * a.y * z2 * z2);
++}
++
+ // The fine ripples (`material.nature.water.fine_ripples`; 0, the default:
+ // off, and the sea draws exactly as without them): the share of the
+ // unresolved slope they carry, from the spray word's bits 17 to 23 in steps
+@@ -446,65 +458,182 @@ fn fd_fine() -> f32 {
+     return f32((u32(max(u.spray, 0.0) + 0.5) >> 17u) & 127u) * 0.01;
+ }
+ 
+-// Fine ripples: eight trains of sharp-crested capillary and short wind
+-// ripples from 1.2 m down to 4 cm (each 0.62 x the one before), the longer
+-// headed within about 50 degrees of the wind, the shorter any way, and moving
+-// at their own speeds; their crests
+-// bent by two slow warps so they run as wandering lines, an even share of
++// Fine ripples: seven octaves of small rounded ripple cells, from about
++// 0.9 m down to 5 cm across (each 0.61 x the one before), an even share of
+ // the slope each (as a saturated short-wave spectrum gives: the short ones
+-// curve the surface sharply enough to break the sun into pinpoints, where the
+-// long ones alone lit broad soft patches). Each train comes in packets a
+-// wavelength or two across, so its crests run as short wavy segments and
+-// where two trains cross they do so in patches, never as a lattice or long
+-// hairlines. The profile is peaked (exp(2.5 (sin
+-// - 1))): thin steep crests over broad flat troughs, so the light catches them
+-// as hard lines and the sun as pinpoints along them. Each train fades by the
+-// pixel's footprint along its own heading (across the view the plain
+-// footprint, along it the grazing one) while it still spans several pixels,
+-// so its peaked crests never alias into dotted rows; the near water keeps
+-// hard ripple edges, far off only what a pixel resolves stays and the rest
+-// widens the lobe. x, y: the slope; z: the slope variance drawn; w: the
+-// variance faded out.
+-const FD_RIP_N: u32 = 8u;
++// curve the surface sharply enough to break the sun into pinpoints, where
++// the long ones alone lit broad soft patches). Each cell is a low dome over
++// a jittered point, and neighbouring domes meet in a sharp crease: the
++// rounded wavelets with narrow troughs between them that capillary and
++// short wind ripples make, so the light catches each cell's rim as a crisp
++// line and the sun as a pinpoint on its sunward slope. (Round 3 drew them as
++// long peaked trains crossing at eight headings: their thin crests ran as
++// hairlines and, crossing, hatched the water like scratched plastic.) The
++// longer cells are a little wider across the wind (short wind waves), the
++// shortest round (capillaries any way). The cells drift with the wind's
++// surface drift and their points wander slowly, so the pattern lives
++// without sliding as one sheet. Each crease is softened to the pixel's
++// footprint across it (across the view the plain footprint, along it the
++// grazing one), so it never aliases into stair-steps; an octave fades as a
++// cell shrinks to a few pixels; the near water keeps hard cell rims, far
++// off only what a pixel resolves stays and the rest widens the lobe. x, y:
++// the slope; z: the slope variance drawn; w: the variance faded out.
++const FD_RIP_N: u32 = 7u;
++// A rim's width (in d2 - d1, a cell's middle is about 1), and the rim's and
++// the dome's shares of an octave's slope (each term's own rms scaled so the
++// two together carry about the octave's whole rms slope).
++const FD_RIM_B: f32 = 0.2;
++const FD_RIM_S: f32 = 1.0;
++const FD_DOME_S: f32 = 0.75;
++// The sun's lobe at its narrowest with the fine ripples: what the
++// millimetre ripples too small to draw spread it by, before `fd_spark`
++// breaks it into sparks.
++const FD_SUN_A: f32 = 0.008;
++// A faint wide GGX tail under the glints: the small soft glow round each
++// one a photo's lens and the sun's aureole give, not a hard white flake.
++const FD_GLOW: f32 = 0.06;
++// How much of the sky the nearest water seen steeply loses (fine ripples).
++const FD_STEEP_CUT: f32 = 0.6;
++// The share of the ripples' faded and in-pixel slope that widens the lobe.
++const FD_RIP_LOBE: f32 = 0.7;
+ fn fd_ripples(p: vec2<f32>, fpc: f32, fpf: f32, fdir: vec2<f32>, var_all: f32, gain: f32) -> vec4<f32> {
+-    // (The longer trains head within about 50 degrees of the wind; the
+-    // shorter, as capillary waves do, any way at all, so they meet in small
+-    // cells, not rows across the wind.)
+-    let heads = array<f32, 8>(-0.61, 0.49, -0.21, 0.95, -1.3, 1.52, -0.42, 1.12);
+-    let phs = array<f32, 8>(0.0, 2.1, 4.4, 1.3, 5.2, 3.0, 0.7, 3.9);
+     let fs = vec2<f32>(-fdir.y, fdir.x);
+-    let warp = (vec2<f32>(vnoise(p * 0.55).x, vnoise(p * 0.55 + vec2<f32>(7.3, 1.9)).x) - 0.5) * 0.7
+-        + (vec2<f32>(vnoise(p * 2.3 + 3.1).x, vnoise(p * 2.3 + vec2<f32>(11.7, 5.3)).x) - 0.5) * 0.12;
+-    let q = p + warp;
+-    let wa = atan2(RW.y, RW.x);
++    // (A slow warp, so no row of cells runs straight for long.)
++    let warp = (vec2<f32>(vnoise(p * 0.55).x, vnoise(p * 0.55 + vec2<f32>(7.3, 1.9)).x) - 0.5) * 0.5;
++    let wc = vec2<f32>(-RW.y, RW.x);
++    let drift = RW * (0.03 * F_WIND * u.t);
+     var g = vec2<f32>(0.0);
+     var kept = 0.0;
+     var lost = 0.0;
+-    var lam = 1.2;
++    var pxv = 0.0;
++    var lam = 0.9;
+     for (var i = 0u; i < FD_RIP_N; i = i + 1u) {
+-        let var_i = var_all / f32(FD_RIP_N);
+-        let a = wa + heads[i];
+-        let d = vec2<f32>(cos(a), sin(a));
+-        let fp = length(vec2<f32>(fpf * dot(d, fdir), fpc * dot(d, fs)));
+-        let w = 1.0 - smoothstep(0.12, 0.35, fp / lam);
++        // (The longer cells carry more of the slope (weights 1.75 down to
++        // 0.25, summing to the octaves' count): a sea's ripples are mostly
++        // the larger wavelets, the smallest only roughen them.)
++        let var_i = var_all / f32(FD_RIP_N) * mix(1.75, 0.25, f32(i) / f32(FD_RIP_N - 1u));
++        let an = mix(1.35, 1.0, f32(i) / f32(FD_RIP_N - 1u));
++        // (The footprint against the cell: the long one weighs most, so a
++        // cell seen grazing fades before its rims alias along the view.)
++        let fpe = pow(fpc, 0.35) * pow(fpf, 0.65);
++        let w = 1.0 - smoothstep(0.12, 0.4, fpe / lam);
+         lost = lost + (1.0 - w * w) * var_i;
+         if (w > 0.0) {
++            let q = p + warp + vec2<f32>(3.7, 9.1) * f32(i) - drift;
++            // (Cell space: along the wind, across it a little wider; bent by
++            // a warp about two cells across, so the rims run as wavy curves,
++            // not straight polygon sides.)
++            let x0 = vec2<f32>(dot(q, RW), dot(q, wc) / an) / lam;
++            let x = x0 + (vec2<f32>(vnoise(x0 * 0.45 + vec2<f32>(1.7, 4.3) * f32(i + 1u)).x, vnoise(x0 * 0.45 + vec2<f32>(8.1, 2.9) * f32(i + 1u)).x) - 0.5) * 0.9;
++            let b = floor(x);
+             let k = TAU / lam;
+-            // (Gravity-capillary waves: surface tension speeds the shortest.)
+-            let om = sqrt(GRAV * k + 7.4e-5 * k * k * k);
+-            let th = k * dot(q, d) - om * u.t + phs[i];
+-            let e = exp(2.5 * (sin(th) - 1.0));
+-            // (Its packets: 0.25 to 1.45 of its height, about 1.5 wavelengths across.)
+-            let grp = mix(0.25, 1.45, smoothstep(0.2, 0.8, vnoise(q * (0.7 / lam) + vec2<f32>(7.13, 3.71) * f32(i + 1u)).x));
+-            g = g + d * (2.5 * cos(th) * e * (sqrt(var_i) * gain / 0.453) * w * grp);
++            let om = 0.25 * sqrt(GRAV * k + 7.4e-5 * k * k * k);
++            var d1 = 9.0;
++            var d2 = 9.0;
++            var c1 = vec2<f32>(0.0);
++            var c2 = vec2<f32>(0.0);
++            for (var j = 0; j < 9; j = j + 1) {
++                let c = b + vec2<f32>(f32(j % 3 - 1), f32(j / 3 - 1));
++                let ci = vec2<i32>(c) + vec2<i32>(i32(i) * 131, i32(i) * 71);
++                let h1 = hash2(ci);
++                let h2 = hash2(ci + vec2<i32>(57, 113));
++                let ph = TAU * hash2(ci + vec2<i32>(19, 7)) + om * u.t;
++                let o = c + vec2<f32>(0.2 + 0.6 * h1, 0.2 + 0.6 * h2) + 0.12 * vec2<f32>(cos(ph), sin(ph)) - x;
++                let e = dot(o, o);
++                if (e < d1) {
++                    d2 = d1;
++                    c2 = c1;
++                    d1 = e;
++                    c1 = o;
++                } else if (e < d2) {
++                    d2 = e;
++                    c2 = o;
++                }
++            }
++            // The rim: the surface climbs steeply out of the narrow trough
++            // where two cells meet (e = d2 - d1 is 0 there) and flattens over
++            // the cell's middle, h ~ 1 - exp(-e / RB), so its slope is
++            // exp(-e / RB) grad e, grad e = 2 (o1 - o2). The rest of the cell
++            // is a low dome (slope 2 o1), so each cell still turns one spot
++            // to the sun.
++            let e12 = d2 - d1;
++            let ge = 2.0 * (c1 - c2);
++            // (How fast e changes across the pixel's footprint: a rim
++            // narrower than about a pixel is drawn that wide and as much
++            // lower, as the footprint averages it; the rest goes to the lobe.)
++            let gw = RW * (ge.x / lam) + wc * (ge.y / (lam * an));
++            let sig = length(vec2<f32>(dot(gw, fdir) * fpf, dot(gw, fs) * fpc));
++            let rb = max(FD_RIM_B, 1.2 * sig);
++            // (The trough's floor rounded over about two pixels, and the
++            // dome's slope there blended into its neighbour's: a fold sharper
++            // than a pixel would alias into stair-steps along every rim.)
++            let r0 = max(0.02, 2.0 * sig);
++            let floor_k = smoothstep(0.0, r0, e12);
++            let rim = exp(-e12 / rb) * floor_k * ge * (FD_RIM_B / rb);
++            let w12 = 0.5 * (1.0 - floor_k);
++            // (Hard rims on the small cells only: the large ones are smooth
++            // swells under them; rims a metre across made the near water a
++            // sheet of crumpled foil.)
++            let fi = f32(i) / f32(FD_RIP_N - 1u);
++            let sl = rim * (FD_RIM_S * mix(0.25, 1.6, fi)) + 2.0 * mix(c1, c2, w12) * (FD_DOME_S * mix(1.25, 0.6, fi));
++            let gw2 = RW * sl.x + wc * (sl.y / an);
++            g = g + gw2 * (sqrt(var_i) * gain * w);
+             kept = kept + w * w * var_i;
++            // (Its slope still turns within the pixel, most at the rims:
++            // about ten times its rms slope per cell width, over half the
++            // footprint; that spread widens the sun's lobe as Toksvig's
++            // filtering does, so no glint is narrower than the water it
++            // comes off.)
++            let kc = 10.0 * sqrt(var_i) * gain * w / lam * fpe * 0.5;
++            pxv = pxv + kc * kc;
+         }
+-        lam = lam * 0.62;
++        lam = lam * 0.61;
+     }
+-    // (What is drawn leaves the lobe whatever the packets and the gusts make
++    // (What is drawn leaves the lobe whatever the cells and the gusts make
+     // of it here: counting their local swings left a sixth of the slope as
+     // blur, and the sun's glints as soft smears.)
+-    return vec4<f32>(g, kept, lost);
++    return vec4<f32>(g, kept, lost + pxv);
++}
++
++// The sun's sparks (fine ripples): how the sun's lobe shows on water whose
++// last facets are too small to draw. Where the lobe would light the water,
++// a share of small cells (`dens`, up to FD_SPARK_P, rising with the lobe's
++// brightness) each hold one soft round spark that burns as a photo's glint
++// does (FD_SPARK_I), the rest of the cell dark; FD_SPARK_BASE of the smooth
++// lobe stays under them as a faint sheen. So the glitter is pinpoints
++// gathered where the ripples turn to the sun (their density follows the
++// lobe), never a soft white patch, and its bright share holds however many
++// burn out. Cells across the view (`fdir` the view's heading on the water)
++// 1.5 cm or 3 pixels wide, along it 1.5 cm or 1.5 pixels (far off, short
++// dashes across the view); re-drawn three times a second (a held picture
++// keeps one draw). 0..1.
++const FD_SPARK_P: f32 = 0.6;
++const FD_SPARK_K: f32 = 0.35;
++const FD_SPARK_I: f32 = 3.0;
++const FD_SPARK_BASE: f32 = 0.25;
++// (The sheen is held under this before its share: a burnt-out lobe kept
++// as a quarter still burnt out, a white patch under the sparks.)
++const FD_SPARK_CAP: f32 = 1.2;
++fn fd_spark(p: vec2<f32>, fdir: vec2<f32>, fpc: f32, fpf: f32, dens: f32) -> f32 {
++    if (dens <= 0.0) {
++        return 0.0;
++    }
++    let fs = vec2<f32>(-fdir.y, fdir.x);
++    let sz = vec2<f32>(max(0.015, 3.0 * fpc), max(0.015, 1.5 * fpf));
++    let q = vec2<f32>(dot(p, fs), dot(p, fdir)) / sz;
++    let c = vec2<i32>(floor(q));
++    let f = q - floor(q);
++    let ts = u.t * 3.0;
++    let k0 = i32(floor(ts));
++    let fr = smoothstep(0.0, 1.0, fract(ts));
++    var r = vec2<f32>(0.0);
++    for (var j = 0; j < 2; j = j + 1) {
++        let s3 = vec3<i32>(c, k0 + j);
++        let lit = step(hash3(s3), dens);
++        let o = vec2<f32>(hash3(s3 + vec3<i32>(7, 31, 3)), hash3(s3 + vec3<i32>(53, 11, 17))) * 0.4 + 0.3;
++        r[j] = lit * (1.0 - smoothstep(0.1, 0.38, length(f - o)));
++    }
++    return mix(r.x, r.y, fr);
+ }
+ 
+ // Sunlight a metre or two down, focused by the ripples into a net of soft
+@@ -629,7 +758,7 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+         // (At least two fifths of the wind's whole slope (Cox and Munk's):
+         // with many mid waves the bands take all of it, and ripples on a
+         // token share left the surface between them mirror-flat.)
+-        rip = fd_ripples(p3.xz, fp_iso, fpf, fdir, 0.6 * fine * max(vu, 0.4 * (0.003 + 0.00512 * F_WIND)), sqrt(max(paws * crest_k, 0.05)));
++        rip = fd_ripples(p3.xz, fp_iso, fpf, fdir, 2.0 * fine * max(vu, 0.5 * (0.003 + 0.00512 * F_WIND)), sqrt(max(paws * crest_k, 0.05)));
+     }
+     let v_micro = vm * mfade + rip.z;
+     // (The slope too fine to draw, which widens the lobe: with the fine
+@@ -661,7 +790,13 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+     // (A setting sun's road stays a road: less of the filtered slope in its
+     // lobe, and no extra round roughness at dusk: that made broad white blobs
+     // of the low sun; its glitter reaches further down the road instead.)
+-    let a2 = ab * ab + max(vu_l - v_micro, 0.0);
++    // (With the fine ripples, also the ripples' slope the footprint faded
++    // and their turn within the pixel (`fd_ripples` w), as Toksvig's and
++    // LEAN mapping's filtered roughness: far off the sun's lobe widens by
++    // what the ripples there would have glinted with, so the far glitter is
++    // light spread over the waves' sunward faces, not single-pixel noise.)
++    let rip_lobe = FD_RIP_LOBE * rip.w;
++    let a2 = ab * ab + max(vu_l - v_micro, 0.0) + rip_lobe;
+     // (What the footprint filtered out widens the lobe: half of it round,
+     // half in its own direction (along the view where the view grazes, so the
+     // faded ripples leave a sheen running down the view). Only a share of it:
+@@ -693,14 +828,25 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+     // bends up towards grazing), so the far water, where most are filtered
+     // out, brightens with the sky as a photo's does, not only its lobe.)
+     let fk = min(fine, 1.0);
+-    let pol = 1.0 - 0.3 * fk * (1.0 - smoothstep(1.05, 1.53, acos(clamp(nov, 0.0, 1.0))));
+-    let vlost = max(vu_l - v_micro, 0.0);
++    let pol = 1.0 - 0.3 * fk * (1.0 - smoothstep(0.9, 1.2, acos(clamp(nov, 0.0, 1.0))));
++    let vlost = max(vu_l - v_micro, 0.0) + rip_lobe;
+     let convex = fk * min(10.0 * pow(1.0 - nov, 3.0) * (1.0 - nov * nov) * vlost, 0.2);
+-    let fres = mix(1.0, 0.35, outline * fk) * clamp((pol * (WATER_F0 + (f90 - WATER_F0) * pow(1.0 - nov, 5.0)) + convex) * u.glow.z, 0.0, 1.0);
++    // (And where the eye looks steeply down into the water (the nearest
++    // strip, more than about 24 degrees below the horizon) a photo shows the
++    // sky in it at about half: there each ripple flank tilted towards
++    // grazing mirrors the high clear sky, deep and dim, not the bright sky
++    // low down, and the water reads dark and clear, its body's teal-green
++    // through it.)
++    let steep = 1.0 - FD_STEEP_CUT * fk * smoothstep(0.4, 0.56, -rd.y);
++    let fres = mix(1.0, 0.35, outline * fk) * clamp((pol * (WATER_F0 + (f90 - WATER_F0) * pow(1.0 - nov, 5.0)) + convex) * u.glow.z * steep, 0.0, 1.0);
+     // The sky in it; the rougher the water, the more of the lobe dips under
+     // the horizon and sees the next wave's dark face.
+     var r = reflect(rd, n);
+-    let lobe_w = max(alpha, 0.18);
++    // (With the fine ripples drawn, only the lobe's own width dips under:
++    // a fixed wide floor darkened every face tilted away from the eye,
++    // just the faces that mirror the bright sky low down as a photo's
++    // bright ripple lines.)
++    let lobe_w = max(alpha, mix(0.18, 0.06, fk));
+     // (Towards a low sun the lobe sees the bright sky over the horizon: its
+     // road stays lit to the horizon.)
+     let under_lobe = smoothstep(lobe_w * 0.9, -lobe_w * 0.9, r.y) * (1.0 - 0.85 * pow(max(dot(normalize(vec3<f32>(r.x, max(r.y, 0.0), r.z)), u.sun), 0.0), 6.0) * dusk);
+@@ -714,7 +860,7 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+     // glitter keeps the sky's own blue instead of a white veil over the whole
+     // sea, and smooth wave faces near the sun's glitter show no soft white
+     // blobs of mirrored glow: the sun's own glints, broken up, carry it.)
+-    let rsky = sky(vec3<f32>(r.x, r.y * r.y, r.z)) + u.sun_col * (pow(max(dot(r, u.sun), 0.0), mix(mix(6.0, 20.0, dusk), 80.0, fk)) * mix(0.22, 0.1, fk) + pow(max(dot(r, u.sun), 0.0), mix(8.0, 40.0, dusk)) * 0.35 * lowsun * (1.0 - 0.7 * fk)) * smoothstep(-0.05, 0.1, u.sun.y);
++    let rsky = sky(vec3<f32>(r.x, r.y * r.y, r.z)) + u.sun_col * (pow(max(dot(r, u.sun), 0.0), mix(mix(6.0, 20.0, dusk), 600.0, fk)) * mix(0.22, 0.06, fk) + pow(max(dot(r, u.sun), 0.0), mix(8.0, 40.0, dusk)) * 0.35 * lowsun * (1.0 - 0.7 * fk)) * smoothstep(-0.05, 0.1, u.sun.y);
+     let warm = mix(vec3<f32>(1.0), normalize(u.sun_col + vec3<f32>(1e-3)) * 1.55, lowsun * 0.3);
+     let refl = mix(mix(rsky, sky(vec3<f32>(0.0, 0.35, 0.0)), clamp(alpha * 0.6, 0.0, 0.4)), dark, under_lobe * 0.85) * warm;
+     // The sun: GGX (sun as a small area light), Smith visibility, glitter.
+@@ -724,12 +870,22 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+     let noh = max(dot(n, hv), 0.0);
+     let voh = max(dot(v, hv), 0.0);
+     let as_ = max(alpha, min(a_min, 0.015));
+-    let dd = fd_ggx_aniso(n, hv, vec3<f32>(fdir.x, 0.0, fdir.y), max(alv, vec2<f32>(min(a_min, 0.015))));
++    // (With the fine ripples, Beckmann's lobe, not GGX's: the ripples are
++    // drawn, so what is left is fine and its tail short; GGX's long tail lit
++    // every ripple face within a few degrees of the sun as a soft white
++    // smear round each glint.)
++    var dd = 0.0;
++    if (fine > 0.0) {
++        let a_s = max(alv, vec2<f32>(FD_SUN_A));
++        dd = fd_beck_aniso(n, hv, vec3<f32>(fdir.x, 0.0, fdir.y), a_s) + FD_GLOW * fd_ggx_aniso(n, hv, vec3<f32>(fdir.x, 0.0, fdir.y), a_s * 2.0);
++    } else {
++        dd = fd_ggx_aniso(n, hv, vec3<f32>(fdir.x, 0.0, fdir.y), max(alv, vec2<f32>(min(a_min, 0.015))));
++    }
+     let fs = WATER_F0 + (1.0 - WATER_F0) * pow(1.0 - voh, 5.0);
+     var spec = u.sun_col * (PI * dd * v_smith(nov, nol, as_) * fs * nol) * u.light.x;
+     // (The sparkle fades where the view grazes: each pixel spans many
+     // facets along the view and the draws would turn into streaks.)
+-    let glit = glitter(p3.xz, fp_iso, dd, noh, voh, t);
++    let glit = select(glitter(p3.xz, fp_iso, dd, noh, voh, t), 1.0, fine > 0.0);
+     spec = spec * mix(1.0, glit, 1.0 - smoothstep(mix(6.0, 10.0, dusk), mix(14.0, 16.5, dusk), stretch)) * smoothstep(0.0, 0.015, nov);
+     // Highlights stay bright without blowing out to a white sheet (Ultra-
+     // Water's tone curve holds them; ours is steeper).
+@@ -738,25 +894,19 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+     // far less, so each burns white as a photo's do.)
+     let crisp = min(fine, 1.0);
+     if (crisp > 0.0) {
+-        // (Past the few metres where the ripples draw every facet, and nearer
+-        // wherever the lobe is wide either way (a wave's face tilted away blurs what it
+-        // can't draw), the sun's lobe is many facets a pixel sees as one
+-        // smooth smear, a flat white patch once it burns out; a photo shows
+-        // it as pinpoints and short dashes across the view, gathered in
+-        // clusters (the ripples on the crests facing the sun), not even
+-        // pixel noise: cells about a pixel and a half along the view and three
+-        // across it, lit only inside clusters some ten pixels across, about a
+-        // fifth of them, five times as bright: the same light on average.)
+-        let far = crisp * max(smoothstep(3.0, 9.0, t), smoothstep(0.03, 0.09, max(alv.x, alv.y)));
+-        if (far > 0.0) {
+-            let fsx = vec2<f32>(-fdir.y, fdir.x);
+-            let cq = vec2<f32>(dot(p3.xz, fsx) / (3.0 * fp_iso), dot(p3.xz, fdir) / (1.5 * fpf));
+-            let ts = u.t * 3.0;
+-            let clus = smoothstep(0.42, 0.72, vnoise(vec2<f32>(dot(p3.xz, fsx) / (12.0 * fp_iso), dot(p3.xz, fdir) / (5.0 * fpf)) + vec2<f32>(0.0, u.t * 0.3)).x);
+-            let pl = 0.55 * clus;
+-            let lit = mix(step(hash3(vec3<i32>(vec2<i32>(floor(cq)), i32(floor(ts)))), pl), step(hash3(vec3<i32>(vec2<i32>(floor(cq)), i32(floor(ts)) + 1)), pl), smoothstep(0.0, 1.0, fract(ts)));
+-            spec = spec * mix(1.0, lit * 5.0, far);
+-        }
++        // (Near and far alike, the sun's lobe on the drawn ripples is still
++        // many facets too small to draw: millimetre ripples and the curl of
++        // every ripple's flank. A photo shows that light as pinpoints, small
++        // round sparks a centimetre or so across where the eye is close and
++        // short dashes across the view far off, gathered on the flanks the
++        // lobe lights, not as a soft patch nor even pixel noise: cells a
++        // centimetre or 2.5 pixels across the view and 1.2 pixels along it,
++        // about one in eight holding one soft spark, as bright as the light
++        // the whole cell would have had (`fd_spark`).)
++        let sl = max(spec.x, max(spec.y, spec.z));
++        let dens = FD_SPARK_P * (1.0 - exp(-FD_SPARK_K * sl));
++        let spark = fd_spark(p3.xz, fdir, fp_iso, fpf, dens);
++        spec = min(spec, vec3<f32>(FD_SPARK_CAP)) * FD_SPARK_BASE + u.sun_col * (FD_SPARK_I * spark);
+         // (A crest's outline, where the mesh turns edge on to the eye, shows
+         // the water just behind it, not a thread of sun glare and grazing sky:
+         // there the sun is dimmed and the reflection held to the water's own.)
+@@ -787,7 +937,7 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+             // pixel.)
+             let rr = refract(rd, normalize(vec3<f32>(-(g.x + 0.25 * rip.x), 1.0, -(g.y + 0.25 * rip.y))), 0.75);
+             let pc = p3.xz + rr.xz * (1.6 / max(-rr.y, 0.25));
+-            net_light = u.sun_col * max(lsun.y, 0.0) * vec3<f32>(0.0065, 0.0135, 0.009) * (min(fine, 1.0) * fd_light_net(pc, u.t) * see);
++            net_light = u.sun_col * max(lsun.y, 0.0) * vec3<f32>(0.02, 0.05, 0.03) * (min(fine, 1.0) * fd_light_net(pc, u.t) * see);
+         }
+     }
+     let inscatter = (scat + vec3<f32>(0.045, 0.026, 0.009) * dusk) * (amb + u.sun_col * ((0.3 + 0.7 * sunlit) * max(lsun.y, 0.0) + 0.3 * lowsun * sunlit)) * depthlight + net_light;
+diff --git a/crates/evani-procedural-lib/src/wrapped.rs b/crates/evani-procedural-lib/src/wrapped.rs
+index 4a605cea190321e507983408d2cdabbc436c7e17..2b5aa9bbf62e2beecca7a6c4dca775df6e839113 100644
+--- a/crates/evani-procedural-lib/src/wrapped.rs
++++ b/crates/evani-procedural-lib/src/wrapped.rs
+@@ -403,8 +403,10 @@ pub fn ocean_waves_photoreal() -> Vec<(&'static str, evani_core::params::ParamVa
+         ("material.nature.water.wave_height", F32(1.0)),
+         ("material.nature.water.sea_swell", F32(0.45)),
+         ("material.nature.water.sea_swell_direction", F32(120.0)),
+-        ("material.nature.water.mid_waves", F32(1.2)),
+-        ("material.nature.water.choppiness", F32(1.2)),
++        ("material.nature.water.mid_waves", F32(1.4)),
++        // (1 is the choppiness param's top; the 1.2 set before was clamped
++        // to it.)
++        ("material.nature.water.choppiness", F32(1.0)),
+         ("material.nature.water.sea_depth", F32(200.0)),
+         ("material.nature.water.wave_speed", F32(1.0)),
+         // No white water: no whitecaps, foam, streaks, spindrift or breaking.
+@@ -437,7 +439,7 @@ pub fn ocean_waves_photoreal() -> Vec<(&'static str, evani_core::params::ParamVa
+         ("material.nature.water.fine_ripples", F32(1.0)),
+         // The clear sky it reflects, as given (not the game's background).
+         ("material.nature.sky.match_background", F32(0.0)),
+-        ("material.nature.sky.horizon", Color([0.38, 0.56, 0.82])),
++        ("material.nature.sky.horizon", Color([0.46, 0.63, 0.86])),
+         ("material.nature.sky.zenith", Color([0.06, 0.16, 0.42])),
+     ]
+ }

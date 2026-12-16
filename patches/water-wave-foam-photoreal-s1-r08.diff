@@ -1,0 +1,376 @@
+diff --git a/crates/evani-procedural-lib/src/foam.rs b/crates/evani-procedural-lib/src/foam.rs
+index e3cb6c0b09745ba3fa7b1e6f9cb26b2977d9f8ce..0f66615104a6e5bd429cd2f38b42f18a78c40f8f 100644
+--- a/crates/evani-procedural-lib/src/foam.rs
++++ b/crates/evani-procedural-lib/src/foam.rs
+@@ -12,7 +12,14 @@
+ //! paper: no walls standing up, no slab. Its sheet is cut out of a
+ //! thickness field by marching triangles into nine close tones, from a
+ //! grey, see-through film up to a thick, white core, its edges thinning out
+-//! over their last few centimetres; its normals follow a gentle, lumpy
++//! over their last 3 to 11 cm into a grey film, its back edge frayed into
++//! tendrils and loose flecks; in the thick foam the tones follow curving
++//! clusters of bubbles (whiter walls, greyer middles), never big flat grey
++//! blotches. Every tone is painted on the GPU with froth ([`froth`]: the
++//! catalogue's porous stone recipe in the tone's own colour): countless
++//! pits a few millimetres to a centimetre across and a fine grain of domes
++//! catching the overcast light, fading by themselves to their average a few
++//! metres back. Its normals follow a gentle, lumpy
+ //! relief of bubble clusters a few centimetres across, so the scene's light
+ //! shades soft highlights and grey hollows, its closed bubbles are little
+ //! domes, and wet glints catch the light here and there. Its outlines and tone edges are placed where its fields really
+@@ -29,12 +36,17 @@
+ //! under about three pixels), rounded into a smooth blob
+ //! and gently bent, so the foam left between them is a net of walls, thin
+ //! or thick; in thick foam a cell splits into smaller round ones, in thin
+-//! foam two cells run into one big gap. A hole's rim (1 to 2.5 cm) thins
++//! foam two cells run into one big gap. A hole's rim (1.5 to 4 cm) thins
+ //! down into it in one to three narrow rings, each a little darker, their
+ //! normals tipping
+ //! further into the hole towards their inner edge (the light shades them
+ //! darker towards the water, so the steps blend into a ramp), round the
+-//! open water or, now and then, round a thin grey film over the hole.
++//! water (a touch milky, as in a photo of fresh foam) or, now and then,
++//! round a thin grey film over the hole. The lace web's cells are 16 and
++//! 25 cm, their walls thin and their holes big (a lace of threads round
++//! pools, not sheets with small holes), on about half the area it covered
++//! before. Further back the crest lines are short, broken dashes, gently
++//! wavering, fainter towards `reach`.
+ //!
+ //! The grid follows the view the foam is laid out for (a player standing
+ //! just in front of its front edge, eye 1.6 m over the water, looking back
+@@ -52,7 +64,7 @@
+ 
+ use std::collections::HashMap;
+ 
+-use evani_procedural::{Output, ParamSpec as P, Part, Values, geo, noise};
++use evani_procedural::{Output, ParamSpec as P, Part, Values, geo, noise, surface::Surface};
+ 
+ /// Fresh foam (linear): a soft, neutral white, as wet foam under an
+ /// overcast sky is.
+@@ -95,10 +107,10 @@ const LEVELS: [f32; TONE_COUNT] = [0.04, 0.12, 0.21, 0.31, 0.42, 0.53, 0.64, 0.7
+ /// smoothly with the thickness, from a grey film the water shows through
+ /// to thick white foam.
+ const TONES: [f32; TONE_COUNT] = [0.17, 0.27, 0.37, 0.47, 0.57, 0.67, 0.77, 0.87, 0.96];
+-/// Each tone's look material: all wet, as the water is (the look's glass is
+-/// its white, smooth material; the foam's own colour does the rest).
+-const MATERIALS: [&str; TONE_COUNT] = ["glass"; TONE_COUNT];
+ const TONE_COUNT: usize = 9;
++/// The fresh patch's holes' water: this share of the foam colour over the
++/// water's.
++const POOL: f32 = 0.045;
+ /// The wet glints' share of the foam colour over the water's: brighter
+ /// than the whitest foam, as light caught on a wet bubble is.
+ const GLINT: f32 = 1.5;
+@@ -771,7 +783,11 @@ fn patch(x: f32, z: f32, d: f32, fresh: f32, seed: u32) -> (f32, f32) {
+         + 0.45 * fbm(x * 0.7, z * 0.5, s ^ 0x63, 2)
+         + 0.32 * fbm(x * 2.2, z * 1.6, s ^ 0x60, 2)
+         + 0.18 * fbm(x * 6.5, z * 4.5, s ^ 0x5f, 2)
+-        + 0.08 * fbm(x * 17.0, z * 12.0, s ^ 0x5e, 1);
++        + 0.08 * fbm(x * 17.0, z * 12.0, s ^ 0x5e, 1)
++        // Tendrils and loose flecks where it breaks up (its back edge only:
++        // the dense band along the front stays whole).
++        + smoothstep(1.6, 2.4, d)
++            * (0.13 * fbm(x * 9.0, z * 5.5, s ^ 0x5d, 2) + 0.06 * fbm(x * 26.0, z * 18.0, s ^ 0x5c, 1));
+     let fade = smoothstep(1.2 + 0.7 * fresh, 1.2 + 1.7 * fresh, de);
+     // Along the front a dense band of foam right across, its open gaps
+     // further back.
+@@ -785,7 +801,7 @@ fn patch(x: f32, z: f32, d: f32, fresh: f32, seed: u32) -> (f32, f32) {
+ /// small bubbles); at its margins only thin threads of lace.
+ fn wall_w(full: f32, h: f32) -> f32 {
+     let thin = 0.0025 + 0.009 * h;
+-    let thick = 0.005 + 0.011 * h + 0.045 * h * h * h;
++    let thick = 0.004 + 0.009 * h + 0.035 * h * h * h;
+     thin + (thick - thin) * smoothstep(-0.05, 0.55, full)
+ }
+ 
+@@ -947,7 +963,7 @@ impl Field {
+         let gx = (self.crest_at(x + e, z) - self.crest_at(x - e, z)) / (2.0 * e);
+         let gz = (self.crest_at(x, z + e) - self.crest_at(x, z - e)) / (2.0 * e);
+         let off = c.abs() / (gx * gx + gz * gz).sqrt().max(0.02);
+-        let wide = 0.12 + 0.4 * (0.5 + 0.5 * fbm(wx * 0.3, wz * 0.55, s ^ 0x84, 2));
++        let wide = 0.1 + 0.32 * (0.5 + 0.5 * fbm(wx * 0.3, wz * 0.55, s ^ 0x84, 2));
+         let near = 1.0 - smoothstep(0.35 * wide, wide, off);
+         let on = smoothstep(-0.12, 0.08, self.crest_gap(wx, wz, d) + 0.12);
+         let patchy = smoothstep(-0.3, 0.3, fbm(wx * 0.5, wz * 1.0, s ^ 0x85, 2));
+@@ -958,7 +974,7 @@ impl Field {
+         let lx = (self.lace_at(x + e, z) - self.lace_at(x - e, z)) / (2.0 * e);
+         let lz = (self.lace_at(x, z + e) - self.lace_at(x, z - e)) / (2.0 * e);
+         let off2 = l.abs() / (lx * lx + lz * lz).sqrt().max(0.05);
+-        let wide2 = 0.06 + 0.18 * (0.5 + 0.5 * fbm(wx * 0.45, wz * 0.8, s ^ 0x88, 2));
++        let wide2 = 0.06 + 0.15 * (0.5 + 0.5 * fbm(wx * 0.45, wz * 0.8, s ^ 0x88, 2));
+         let near2 = 1.0 - smoothstep(0.35 * wide2, wide2, off2);
+         let here2 = smoothstep(-0.05, 0.3, fbm(wx * 0.35, wz * 0.7, s ^ 0x87, 2));
+         // Close behind the dense foam, the web almost everywhere: the
+@@ -996,11 +1012,24 @@ impl Field {
+         if full < 0.0 {
+             return 0.12 + 0.05 * fbm(x * 6.0, z * 6.0, s ^ 0x65, 2);
+         }
++        // Froth: clusters of bubbles about 9 cm across, whiter along the
++        // walls where two meet and a shade greyer in their middles, inside
++        // looser 20 cm clusters; the broad mottle kept low, so thick foam is
++        // white with soft grey hollows, never big flat grey blotches.
++        // The cells bent by a gentle warp, so their walls curve (never the
++        // straight sides of a Voronoi cell).
++        let (u, v) = (
++            x * 11.0 + 0.45 * fbm(x * 4.0, z * 4.0, s ^ 0x68, 2),
++            z * 11.0 + 0.45 * fbm(x * 4.0 + 7.3, z * 4.0, s ^ 0x69, 2),
++        );
++        let (f1, f2) = noise::cells2(u, v, s ^ 0x66);
++        let wall = 1.0 - smoothstep(0.0, 0.25, f2 - f1);
+         (0.08
+-            + 0.38 * smoothstep(0.0, 0.7, full)
+-            + 0.08 * fbm(x * 1.7, z * 1.7, s ^ 0x64, 2)
+-            + 0.52 * fbm(x * 9.0, z * 9.0, s ^ 0x65, 1))
+-        .clamp(0.0, 1.0)
++            + 0.42 * smoothstep(0.0, 0.7, full)
++            + 0.06 * fbm(x * 1.7, z * 1.7, s ^ 0x64, 2)
++            + 0.18 * fbm(x * 9.0, z * 9.0, s ^ 0x65, 1)
++            + 0.24 * wall)
++            .clamp(0.0, 1.0)
+     }
+ 
+     /// The fresh patch's sheet at (x, z): its outline, about the distance (m)
+@@ -1028,7 +1057,7 @@ impl Field {
+         // water instead of ending crisply (wider, it would be a grey film
+         // with the holes' water lying over it).
+         let s = self.seed;
+-        let fray = 0.02 + 0.05 * (0.5 + 0.5 * fbm(x * 2.2, z * 3.5, s ^ 0x6a, 2));
++        let fray = 0.03 + 0.08 * (0.5 + 0.5 * fbm(x * 2.2, z * 3.5, s ^ 0x6a, 2));
+         let thread = (0.5
+             + 0.5
+                 * (0.6 * fbm(x * 3.0, z * 3.0, s ^ 0x6b, 2)
+@@ -1217,15 +1246,16 @@ impl Field {
+                         r *= m;
+                     }
+                     let hr = noise::hash2(a + 31 * i as i32, b, net.seed ^ 0x51f1);
+-                    // The rim: 1 to 2.5 cm of the way in (at most 40
+-                    // percent): a soft ramp, not a halo.
++                    // The rim: 1.5 to 4 cm of the way in (at most 45
++                    // percent): a soft, shaded slope down into the hole,
++                    // not a hard cut-out edge.
+                     let rim =
+-                        ((0.12 + 0.15 * hr) * r).clamp(0.01, 0.025).min(0.4 * r) / r.max(1e-4);
+-                    // A ring every 2 or so pixels of it on screen (one to
++                        ((0.16 + 0.2 * hr) * r).clamp(0.015, 0.04).min(0.45 * r) / r.max(1e-4);
++                    // A ring every 3 or so pixels of it on screen (one to
+                     // three), their tones stepping evenly down from the
+                     // foam's round it towards the water's: a smooth ramp.
+                     let wide = rim * r / px(d).0 * k;
+-                    let count = ((wide / 2.0).round() as usize).clamp(1, 3);
++                    let count = ((wide / 3.0).round() as usize).clamp(1, 3);
+                     // In thin foam a hole is plain open water (a rim there
+                     // would be no lighter than the film round it).
+                     let top = Tones::tone_of(t).unwrap_or(0);
+@@ -1723,7 +1753,7 @@ impl Tones {
+ /// The longest run of whole cells drawn as one quad.
+ const RUN: u32 = 5;
+ /// The fresh patch grid's columns across the fan (at High)...
+-const PATCH_COLUMNS: f32 = 170.0;
++const PATCH_COLUMNS: f32 = 150.0;
+ /// ...and its rows' spacing on screen (pixels, at High).
+ const PATCH_PITCH: f32 = 9.0;
+ 
+@@ -1752,7 +1782,7 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+         return;
+     }
+     let s = f.seed;
+-    for (cell, d0, d1, salt) in [(0.12f32, 2.0f32, 7.5f32, 0x81u32), (0.2, 5.5, 10.0, 0x82)] {
++    for (cell, d0, d1, salt) in [(0.16f32, 2.0f32, 7.5f32, 0x81u32), (0.25, 5.5, 10.0, 0x82)] {
+         let d1 = d1.min(f.reach);
+         if d1 <= d0 + 1.0 {
+             continue;
+@@ -1867,9 +1897,9 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+                     let on = cells[((b - b0) * na + a - a0) as usize].0;
+                     let (pxx, pzz) = px(d);
+                     // Half a wall, in pixels: thicker along the crests.
+-                    let wpx = (0.45 + 0.6 * on)
++                    let wpx = (0.5 + 0.5 * on)
+                         * (1.0 - 0.3 * far)
+-                        * (1.0 + 0.6 * (1.0 - smoothstep(2.6, 5.0, d)))
++                        * (1.0 + 0.4 * (1.0 - smoothstep(2.6, 5.0, d)))
+                         * f.lace.min(1.5);
+                     // Its hole: the cell inset from each wall by that wall's
+                     // own width (most thin, a few thick), as seen across it;
+@@ -1903,8 +1933,8 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+                     }
+                     // Greyer further back: the thin walls a pixel or two
+                     // wide mix with the water between them.
+-                    let grey = 1.0 - 0.45 * smoothstep(3.2, 9.0, d);
+-                    let Some(tone) = Tones::tone_of((0.16 + 0.24 * on) * grey) else {
++                    let grey = 1.0 - 0.5 * smoothstep(3.2, 9.0, d);
++                    let Some(tone) = Tones::tone_of((0.3 + 0.3 * on) * grey) else {
+                         continue;
+                     };
+                     let hc = noise::hash2(a, b, s ^ salt ^ 0x78);
+@@ -1913,7 +1943,7 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+                     // thicken and thin along their length). Now and then a
+                     // solid clump (no hole), or the hole split into two or
+                     // three small ones.
+-                    let pieces: Vec<Vec<[f32; 2]>> = if hole.len() >= 3 && hc > 0.08 * (0.5 + on) {
++                    let pieces: Vec<Vec<[f32; 2]>> = if hole.len() >= 3 && hc > 0.03 * (0.5 + on) {
+                         if hc < 0.3 {
+                             let m = 2 + (noise::hash2(a, b, s ^ salt ^ 0x76) * 1.99) as usize;
+                             split(&hole, m, wpx * pxx * 1.5, s ^ salt, (a, b))
+@@ -1952,7 +1982,7 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+                                         s ^ salt ^ 0x6d6d,
+                                         2,
+                                     );
+-                                    let dent = (0.3 * (0.5 + 0.5 * n)).clamp(0.0, 0.3);
++                                    let dent = (0.12 * (0.5 + 0.5 * n)).clamp(0.0, 0.12);
+                                     [v[0] + (c0[0] - v[0]) * dent, v[1] + (c0[1] - v[1]) * dent]
+                                 })
+                                 .collect();
+@@ -2082,7 +2112,7 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+                     // Fewer close up, where a lone thread is long on screen.
+                     let id = (a.wrapping_mul(8).wrapping_add(i as i32), b);
+                     if noise::hash2(id.0, id.1, s ^ salt ^ 0x77)
+-                        > smoothstep(0.2, 0.55, on) * (0.1 + 0.9 * smoothstep(3.5, 6.0, dm))
++                        > 0.7 * smoothstep(0.2, 0.55, on) * (0.1 + 0.9 * smoothstep(3.5, 6.0, dm))
+                         || taken(e0)
+                         || taken(e1)
+                     {
+@@ -2220,9 +2250,13 @@ fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
+         let near = 1.0 - smoothstep(0.1, 0.3, f.crest(wx, wz).abs());
+         let gap = (0.1 - 0.005 * d) - fbm(wx * 0.4, wz * 0.75, s ^ 0x53, 2);
+         let on = smoothstep(0.0, 0.1, gap);
++        // Broken into dashes as the crest lines are (below), more often.
++        let fb = 3.0 / (1.0 + 0.06 * d);
++        let breaks = fbm(wx * fb * 2.5, wz * fb * 3.0, s ^ 0x4e, 1);
+         let w = (1.0 + 1.4 * fbm(wx * 0.6, wz * 1.0, s ^ 0x52, 2).max(0.0))
+             * near
+             * on
++            * smoothstep(-0.2, 0.0, breaks)
+             * (1.0 - smoothstep(14.0, 24.0, d));
+         (w, (0.45 - 0.15 * smoothstep(8.0, 20.0, d)) * fade)
+     } else {
+@@ -2236,12 +2270,18 @@ fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
+             } else {
+                 0.0
+             };
+-        // Broken into pieces along its length too (a few to a few tens of
+-        // centimetres apart, longer further back).
+-        let beads = fbm(wx * 2.5, wz * 4.0, s ^ 0x4b, 2);
++        // Broken into short dashes along its length too (pieces of a few
++        // tens of centimetres near, a metre or so far back, a little over
++        // half of the line left), never a long unbroken line.
++        let fb = 2.5 / (1.0 + 0.06 * d);
++        let beads = fbm(wx * fb, wz * 1.6 * fb, s ^ 0x4b, 2);
++        // ...and gaps three times as often on top, so no run of it goes on
++        // for metres.
++        let breaks = fbm(wx * fb * 3.3, wz * fb * 4.0, s ^ 0x4d, 1);
+         let on = smoothstep(0.0, 0.12, gap - 0.006 * (d - 15.0).max(0.0))
+-            * smoothstep(-0.25, 0.05, beads);
+-        if side && d > 16.0 {
++            * smoothstep(-0.06, 0.12, beads)
++            * smoothstep(-0.3, -0.05, breaks);
++        if side && d > 12.0 {
+             return;
+         }
+         let w = (1.2 + 1.8 * clump)
+@@ -2262,12 +2302,54 @@ fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
+         return;
+     }
+     let lift = 0.0015 + 0.00025 * d;
++    // Gently wavy: each end moved back or forward by a slow wave across
++    // (two or three pixels on screen, about every 70), the same for the
++    // next piece sharing that end, so a line wavers instead of running
++    // ruler-straight.
++    let wave = |p: [f32; 2]| -> [f32; 2] {
++        let db = f.back(p[1]).max(1.0);
++        let k = 1.0 / (0.035 * db);
++        [
++            p[0],
++            p[1] + 0.022
++                * db
++                * smoothstep(7.0, 12.0, db)
++                * fbm(p[0] * k, p[1] * 0.2 * k, s ^ 0x4c, 2),
++        ]
++    };
+     // A grey, thin line the water shows through.
+-    if let Some(t) = Tones::tone_of(dens * 0.4) {
+-        tones.ribbon(t, a, b, w, lift, s);
++    if let Some(t) = Tones::tone_of(dens * 0.34) {
++        tones.ribbon(t, wave(a), wave(b), w, lift, s);
+     }
+ }
+ 
++/// The froth on a tone of foam: the catalogue's stone recipe in its porous
++/// variant (no new shader), its colour the tone's own, so the GPU paints
++/// every tone with countless tiny bubbles: pits a few millimetres to a
++/// centimetre across (cells of 2 cm, some share of them holed, deeper in
++/// the thicker tones) shaded dark at their bottoms, and a fine grain of
++/// 5 mm domes over the rest that catches the overcast light. Both fade into
++/// their average by themselves where they get smaller than a pixel (a few
++/// metres back), so the lace and the lines further back stay clean.
++fn froth(rgb: [f32; 3], tone: usize, seed: u32) -> Surface {
++    // Stone (6), porous (4), no extras or conditions; colours A, B (a shade
++    // darker, the broad mottle) and C (unused); numbers: rough .45, no
++    // veins, the holes' cells at 50 a metre, grains at 200 a metre, the
++    // share of holed cells.
++    const BASE: Surface = Surface::hex(
++        "06040000f0f0f0d8d8d88080807300ffff000000800000000000000000000000",
++        0.45,
++        0.0,
++    );
++    let pits = (0.3 + 0.07 * tone as f32).min(0.85);
++    // A touch warmer than the flat tones: the textured path's sky light
++    // tints it a little blue.
++    let rgb = [rgb[0] * 1.02, rgb[1], rgb[2] * 0.965];
++    BASE.number(7, pits)
++        .tint(rgb)
++        .seed(seed ^ (0x5f00 + tone as u32))
++}
++
+ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+     [
+         a[0] + (b[0] - a[0]) * t,
+@@ -2301,13 +2383,20 @@ pub fn make(v: &Values, seed: u32) -> Output {
+     }
+     lace_web(&f, k, &mut tones);
+     strands(&f, k, &mut tones);
+-    let mut sheet = sea(f.half, v.density(), seed);
+-    geo::merge(&mut sheet, &holes.finish());
+-    let mut parts = vec![Part::new(sheet, water).material("glass")];
++    let mut parts = vec![Part::new(sea(f.half, v.density(), seed), water).material("glass")];
++    // The water in the fresh patch's holes a touch milky (the small bubbles
++    // just under it), as it is in a photo of fresh foam.
++    let pools = holes.finish();
++    if !pools.indices.is_empty() {
++        parts.push(Part::new(pools, mix(water, foam, POOL)).material("glass"));
++    }
+     for (tone, b) in tones.builders.into_iter().enumerate() {
+         let m = b.finish();
+         if !m.indices.is_empty() {
+-            parts.push(Part::new(m, mix(water, foam, TONES[tone])).material(MATERIALS[tone]));
++            parts.push(Part::surfaced(
++                m,
++                froth(mix(water, foam, TONES[tone]), tone, seed),
++            ));
+         }
+     }
+     let m = glints.finish();
+@@ -2350,8 +2439,8 @@ mod tests {
+         println!("wave foam: {h} triangles at High, {l} at Low; per part {each:?}");
+         assert_eq!(
+             parts.len(),
+-            2 + TONE_COUNT,
+-            "the water, the tones of foam and its glints"
++            3 + TONE_COUNT,
++            "the water, the holes' water, the tones of foam and its glints"
+         );
+         assert!(high.is_valid());
+         assert!(h < 100_000, "{h} triangles at High");
+@@ -2384,10 +2473,11 @@ mod tests {
+             panic!("parts")
+         };
+         let half = SIZE * 0.5;
+-        // The share of the fan's area covered by foam between d0 and d1 back.
++        // The share of the fan's area covered by foam between d0 and d1 back
++        // (not the water, nor the water in the holes).
+         let share = |d0: f32, d1: f32| {
+             let mut area = 0.0f32;
+-            for p in &parts[1..] {
++            for p in &parts[2..] {
+                 for t in p.mesh.indices.chunks(3) {
+                     let v = [0, 1, 2].map(|k| p.mesh.vertices[t[k] as usize]);
+                     let d = half - (v[0][2] + v[1][2] + v[2][2]) / 3.0;

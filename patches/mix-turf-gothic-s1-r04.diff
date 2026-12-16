@@ -1,0 +1,356 @@
+diff --git a/crates/evani-procedural-lib/src/turf.rs b/crates/evani-procedural-lib/src/turf.rs
+index 664591d8b56fde02499a11cc0cf7c76d73ec06e0..27f0dffd7319af318ed133171f8fd0115ce19b63 100644
+--- a/crates/evani-procedural-lib/src/turf.rs
++++ b/crates/evani-procedural-lib/src/turf.rs
+@@ -1018,7 +1018,7 @@ pub mod gothic {
+     /// only where the soil is worn bare).
+     pub const CLOD_GRID: usize = 22;
+     /// A stone's half size across (m): from this to half again as big.
+-    pub const CLOD: f32 = 0.028;
++    pub const CLOD: f32 = 0.015;
+     /// How far in from the cut the grass stops (m): only a sliver, so the
+     /// sward runs right to the cut and its rim tufts sit on the edge.
+     pub const RIM: f32 = 0.004;
+@@ -1066,34 +1066,52 @@ pub mod gothic {
+         ((u * vz - uz * v) / det, (ux * v - u * vx) / det)
+     }
+ 
+-    /// The turf at plan point (x, z), as [`photoreal::at`] but laid as the
+-    /// reference draws it: how worn bare (0 sward, 1 bare soil) and the
+-    /// soil's top (m). The sward rolls in low swells whose crests run along
+-    /// the comb (about four across the patch, wavering), and is worn bare
+-    /// only in [`PATCHES`]: small patches drawn out along the comb, ragged
+-    /// at their edges, sunk a little.
+-    pub fn at(x: f32, z: f32, lay: Lay) -> (f32, f32) {
+-        use evani_procedural::noise::{fbm, smoothstep, value2};
++    /// The rolling swells at plan point (x, z): -1 in a trough, 1 on a
++    /// crest. Their crests run along the comb, about four across the patch,
++    /// wavering.
++    pub fn roll(x: f32, z: f32) -> f32 {
++        use evani_procedural::noise::fbm;
+         let seed = photoreal::SEED;
+         let (u, v) = comb_axes(x, z);
+         let warp = 1.7 * fbm(u * 1.1 + 2.3, v * 1.1 - 0.4, seed ^ 11, 2, 2.0, 0.5);
+-        let roll = (std::f32::consts::TAU * v / WAVE + warp).sin() * 0.75 + 0.25 * fbm(u * 2.2, v * 2.2, seed ^ 12, 2, 2.0, 0.5);
+-        let mut bare = 0.0_f32;
++        (std::f32::consts::TAU * v / WAVE + warp).sin() * 0.75 + 0.25 * fbm(u * 2.2, v * 2.2, seed ^ 12, 2, 2.0, 0.5)
++    }
++
++    /// How far plan point (x, z) is from the nearest worn patch, against
++    /// that patch's size (under 1 inside it, 1 on its ragged edge). Each
++    /// patch's outline is broken into lobes a hand across and nicks of a
++    /// couple of centimetres.
++    pub fn patch_distance(x: f32, z: f32, lay: Lay) -> f32 {
++        use evani_procedural::noise::value2;
++        let seed = photoreal::SEED;
++        let (u, v) = comb_axes(x, z);
+         let size = lay.wear.clamp(0.0, 2.0);
++        let mut near = f32::MAX;
+         for (k, p) in PATCHES.iter().enumerate() {
+             let (a, b) = (p[2] * size * lay.patch.max(0.05), p[3] * size);
+             if a <= 0.0 || b <= 0.0 {
+                 continue;
+             }
+             let (du, dv) = ((u - p[0]) / a, (v - p[1]) / b);
+-            // Ragged at a couple of centimetres.
+             let kf = k as f32;
+-            let rag = 0.28 * (value2(x * 26.0 + kf * 7.7, z * 26.0, seed ^ 13) - 0.5) + 0.18 * (value2(x * 60.0, z * 60.0 + kf * 3.1, seed ^ 14) - 0.5);
+-            let d = (du * du + dv * dv).sqrt() + rag;
+-            bare = bare.max(1.0 - smoothstep(0.9, 1.0, d));
++            let rag = 0.5 * (value2(x * 9.0 + kf * 5.3, z * 9.0 - kf * 2.1, seed ^ 15) - 0.5)
++                + 0.3 * (value2(x * 26.0 + kf * 7.7, z * 26.0, seed ^ 13) - 0.5)
++                + 0.18 * (value2(x * 60.0, z * 60.0 + kf * 3.1, seed ^ 14) - 0.5);
++            near = near.min((du * du + dv * dv).sqrt() + rag);
+         }
+-        let crumbs = 0.002 * fbm(x * 22.0, z * 22.0, seed ^ 5, 2, 2.1, 0.5);
+-        let top = lay.depth + lay.swell * roll - bare * (lay.hollow - crumbs);
++        near
++    }
++
++    /// The turf at plan point (x, z), as [`photoreal::at`] but laid as the
++    /// reference draws it: how worn bare (0 sward, 1 bare soil) and the
++    /// soil's top (m). The sward rolls in low swells ([`roll`]) and is worn
++    /// bare only in [`PATCHES`]: small ragged patches drawn out along the
++    /// comb ([`patch_distance`]), sunk a little.
++    pub fn at(x: f32, z: f32, lay: Lay) -> (f32, f32) {
++        use evani_procedural::noise::{fbm, smoothstep};
++        let bare = 1.0 - smoothstep(0.9, 1.0, patch_distance(x, z, lay));
++        let crumbs = 0.002 * fbm(x * 22.0, z * 22.0, photoreal::SEED ^ 5, 2, 2.1, 0.5);
++        let top = lay.depth + lay.swell * roll(x, z) - bare * (lay.hollow - crumbs);
+         (bare, top.max(0.008))
+     }
+ 
+@@ -1107,19 +1125,19 @@ pub mod gothic {
+     /// The bare soil's tone (linear): a dark grey loam, about as dark as
+     /// the sward's shade, as the reference's worn patches are.
+     pub const LOAM: [f32; 3] = [0.048, 0.048, 0.055];
+-    /// The flat stones' paint (linear): a mid grey, so they read on the dark
+-    /// soil as the reference's do.
+-    pub const STONE: [f32; 3] = [0.15, 0.155, 0.17];
++    /// The flat stones' paint (linear): a mid grey a little lighter than the
++    /// soil, as the reference's small flat stones are.
++    pub const STONE: [f32; 3] = [0.075, 0.077, 0.086];
+ 
+     /// The soil laid: the slab's top in the Gothic loam's body (matte, no
+-    /// speckle), its cut sides in the loam's damp tone, matte too, its
+-    /// pattern only a faint mottle within a shade of it (never pale grains), and a few flat grey
++    /// speckle), its cut sides in the loam's damp tone with a fine crumb of
++    /// darker grains (never pale ones), and a few flat grey
+     /// stones on the worn patches.
+     pub fn soil(lay: Lay) -> Vec<Part> {
+         let (top, sides) = photoreal::slab_by(lay, |x, z| at(x, z, lay));
+         let [body, clod, damp, ..] = crate::soil::gothic::surfaces(PAINT_SEED);
+         let d = damp.colour(0);
+-        let cut = damp.set_colour(1, [d[0] * 0.82, d[1] * 0.82, d[2] * 0.82]).set_colour(2, [d[0] * 1.12, d[1] * 1.12, d[2] * 1.12]).extras(0);
++        let cut = damp.set_colour(1, [d[0] * 0.45, d[1] * 0.45, d[2] * 0.5]).set_colour(2, [d[0] * 0.7, d[1] * 0.7, d[2] * 0.75]).scale(0.25);
+         let stone = clod.set_colour(0, STONE).set_colour(1, [STONE[0] * 0.8, STONE[1] * 0.8, STONE[2] * 0.85]).extras(0);
+         let mut parts = vec![Part::surfaced(top, matte(body.set_colour(0, LOAM))), Part::surfaced(sides, cut)];
+         let c = clods(lay);
+@@ -1147,6 +1165,125 @@ pub mod gothic {
+         g
+     }
+ 
++    /// The grass kinds laid on the Gothic turf, each on its own ground
++    /// ([`layer_ground`]) with its own recipe ([`kind_recipes`]).
++    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
++    pub enum Layer {
++        /// The sward in the swells' troughs: the darker blue-grey grass
++        /// (the grass module's lawn kind).
++        Sward,
++        /// The sward on the swells' crests: lighter, laid further over along
++        /// the comb, its tips catching the light in broad bands (the mud
++        /// kind's slot, laid as grass).
++        Crest,
++        /// Taller curling tufts ringing the worn patches and a few on the
++        /// rim (the meadow kind's slot).
++        Tufts,
++    }
++
++    /// How far the crests' grass takes over from the troughs' at plan point
++    /// (x, z): 0 in the troughs, 1 on the crests.
++    pub fn crest(x: f32, z: f32) -> f32 {
++        // A wide, wavering hand-over: the bands fade into each other and
++        // break up along their length rather than run as even stripes.
++        let wobble = 0.45 * (evani_procedural::noise::value2(x * 3.5, z * 3.5, photoreal::SEED ^ 18) - 0.5);
++        evani_procedural::noise::smoothstep(-0.35, 0.75, roll(x, z) + wobble)
++    }
++
++    /// One grass kind's ground over the patch (as [`grass_ground`]): the
++    /// sward split between the troughs' and the crests' grass by
++    /// [`crest`] (both growing where they meet, mixed, so neither leaves a
++    /// hole), and the tufts in clumps round each worn patch's edge
++    /// and here and there on the rim.
++    pub fn layer_ground(n: usize, lay: Lay, layer: Layer) -> Vec<f32> {
++        use evani_procedural::noise::value2;
++        let mut g = grass_ground(n, lay);
++        let n = (g.len() as f32).sqrt() as usize;
++        let side = lay.side.max(0.1);
++        for (k, y) in g.iter_mut().enumerate() {
++            if *y <= photoreal::BURY {
++                continue;
++            }
++            let (c, r) = (k % n, k / n);
++            let x = -side * 0.5 + side * c as f32 / (n - 1).max(1) as f32;
++            let z = -side * 0.5 + side * r as f32 / (n - 1).max(1) as f32;
++            let keep = match layer {
++                // Both grow across the hand-over, so it is a mix of the two,
++                // never a gap (a buried sample pulls its neighbours' blades
++                // under the soil).
++                Layer::Sward => crest(x, z) < 0.9,
++                Layer::Crest => crest(x, z) > 0.45,
++                Layer::Tufts => {
++                    let d = patch_distance(x, z, lay);
++                    let ring = (0.93..1.22).contains(&d) && value2(x * 13.0, z * 13.0, photoreal::SEED ^ 16) > 0.42;
++                    let edge = side * 0.5 - x.abs().max(z.abs());
++                    let rim = edge < 0.05 && value2(x * 9.0, z * 9.0, photoreal::SEED ^ 17) > 0.72;
++                    ring || rim
++                }
++            };
++            if !keep {
++                *y = photoreal::BURY;
++            }
++        }
++        g
++    }
++
++    /// The crests' and the tufts' grass kinds' recipes (`material.grass.<
++    /// mud|meadow>.*`): every name the lawn's Gothic recipe ([`grass_recipe`])
++    /// sets, under the kind's own name, with the crests lighter (silver
++    /// tips) and laid further over, the tufts taller, curling and clumped;
++    /// and each kind's own extras (no flat blades, ears or seed heads).
++    /// Also the troughs' lawn a shade darker and bluer than the recipe's.
++    pub fn kind_recipes() -> Vec<(String, ParamValue)> {
++        use ParamValue::{Color, F32};
++        let lawn = "material.grass.lawn.";
++        let base: Vec<(String, ParamValue)> =
++            grass_recipe().into_iter().filter_map(|(name, v)| name.strip_prefix(lawn).map(|f| (f.to_string(), v))).collect();
++        let crest: [(&str, ParamValue); 12] = [
++            ("height", F32(0.08)),
++            ("lean", F32(1.15)),
++            ("curl", F32(0.7)),
++            ("root", Color([0.05, 0.056, 0.072])),
++            ("tip", Color([0.5, 0.535, 0.63])),
++            ("dry", Color([0.42, 0.45, 0.53])),
++            ("patch_light", F32(0.35)),
++            ("clump_tone", F32(0.35)),
++            ("root_dark", F32(0.3)),
++            ("soft", F32(0.7)),
++            ("lee", F32(0.15)),
++            ("uneven", F32(0.5)),
++        ];
++        let tufts: [(&str, ParamValue); 14] = [
++            ("height", F32(0.2)),
++            ("height_var", F32(0.3)),
++            ("width", F32(0.016)),
++            ("density", F32(700.0)),
++            ("lean", F32(0.45)),
++            ("curl", F32(1.5)),
++            ("droop", F32(0.5)),
++            ("tuft", F32(0.9)),
++            ("clump", F32(0.95)),
++            ("root", Color([0.03, 0.034, 0.046])),
++            ("tip", Color([0.56, 0.6, 0.7])),
++            ("soft", F32(0.3)),
++            ("patch_light", F32(0.3)),
++            ("uneven", F32(0.2)),
++        ];
++        let trough: [(&str, ParamValue); 2] = [("root", Color([0.026, 0.03, 0.042])), ("tip", Color([0.3, 0.32, 0.4]))];
++        let extras = [("flat", F32(0.0)), ("ear_length", F32(0.0)), ("ear_width", F32(0.0)), ("mixed", F32(0.0))];
++        let mut out = Vec::new();
++        for (kind, own) in [("mud", &crest[..]), ("meadow", &tufts[..]), ("lawn", &trough[..])] {
++            for (field, v) in &base {
++                let v = own.iter().find(|(f, _)| f == field).map_or(*v, |(_, o)| *o);
++                out.push((format!("material.grass.{kind}.{field}"), v));
++            }
++            for (field, v) in extras {
++                out.push((format!("material.grass.{kind}.{field}"), v));
++            }
++        }
++        out
++    }
++
+     /// The share of the patch the sward covers, on an `n` x `n` grid.
+     pub fn cover(lay: Lay, n: usize) -> f32 {
+         let g = grass_ground(n, lay);
+@@ -1282,9 +1419,9 @@ pub mod gothic {
+         laid.extend([
+             ("material.grass.wind.strength", F32(1.5)),
+             ("material.grass.wind.direction", F32(COMB)),
+-            ("material.grass.wind.gust", F32(1.4)),
++            ("material.grass.wind.gust", F32(2.4)),
+             ("material.grass.wind.gust_speed", F32(0.2)),
+-            ("material.grass.wind.gust_scale", F32(0.6)),
++            ("material.grass.wind.gust_scale", F32(0.8)),
+             ("material.grass.wind.flutter", F32(0.0)),
+             ("material.grass.wind.sway", F32(0.05)),
+         ]);
+@@ -1354,6 +1491,23 @@ mod gothic_tests {
+         assert!(g.iter().any(|y| *y > 0.0));
+     }
+ 
++    /// The sward's three grass kinds: troughs and crests cover the sward
++    /// between them, each a good part of it; the tufts ring the patches.
++    #[test]
++    fn gothic_turf_grass_kinds_share_the_sward() {
++        let l = lay();
++        let count = |g: &[f32]| g.iter().filter(|y| **y > super::photoreal::BURY).count();
++        let all = count(&grass_ground(129, l));
++        let (sward, crest, tufts) =
++            (count(&layer_ground(129, l, Layer::Sward)), count(&layer_ground(129, l, Layer::Crest)), count(&layer_ground(129, l, Layer::Tufts)));
++        println!("gothic-turf sward {sward} crest {crest} tufts {tufts} of {all}");
++        assert!(sward + crest >= all && sward < all && crest < all, "{sward} {crest} {all}");
++        assert!(crest * 5 > all && sward * 5 > all, "{sward} {crest}");
++        assert!(tufts > 100 && tufts * 6 < all, "{tufts}");
++        let r = kind_recipes();
++        assert!(r.iter().any(|(n, _)| n == "material.grass.mud.tip") && r.iter().any(|(n, _)| n == "material.grass.meadow.height"));
++    }
++
+     /// The sward covers most of the slab with a few small worn bare patches.
+     #[test]
+     fn gothic_turf_sward_and_bare_patches() {
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs b/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
+index 7cf188d9ebd35a846720ff738451ebe58cd3c486..a5fa3cc0657014a8f26f158d32b3e06f70b75e9a 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
+@@ -33,7 +33,7 @@ use evani_core::plugin::{LookData, PluginContext, PluginError};
+ use evani_core::tiers::Tiers;
+ use evani_procedural::ProcScene;
+ use evani_procedural_lib::evani_grass::{Grass, Kind, Patch};
+-use evani_procedural_lib::turf::gothic;
++use evani_procedural_lib::turf::gothic::{self, Layer};
+ use evani_procedural_lib::turf::photoreal::{self, Lay};
+ use evani_render::model::{ModelId, ModelInstance, Models};
+ use evani_render::{MeshId, MeshInstance, RenderWorld};
+@@ -42,9 +42,9 @@ use evani_render::{MeshId, MeshInstance, RenderWorld};
+ /// 45 looks at the patch corner on), elevation (degrees), distance (m) and
+ /// aim height (m), its vertical field of view (degrees).
+ const YAW: f32 = 45.0;
+-const EL: f32 = 45.0;
+-const DIST: f32 = 4.15;
+-const AIM: f32 = -0.1;
++const EL: f32 = 52.0;
++const DIST: f32 = 3.95;
++const AIM: f32 = -0.05;
+ const FOV: f32 = 34.0;
+ /// The key light's heading off the camera's (degrees; negative: from the
+ /// left), elevation, size (degrees), strength, and the even fill.
+@@ -53,7 +53,7 @@ const SUN_EL: f32 = 45.0;
+ const SOFT: f32 = 10.0;
+ const LIGHT: f32 = 2.3;
+ const FILL: f32 = 1.0;
+-const EXPOSURE: f32 = 0.47;
++const EXPOSURE: f32 = 0.6;
+ /// How much the ambient occlusion darkens the soil round the blades.
+ const AO: f32 = 0.6;
+ /// The cold grey set (linear, before the exposure): the backdrop, and the
+@@ -64,13 +64,13 @@ const FLOOR: [f32; 3] = [0.135, 0.15, 0.23];
+ /// two faces is drawn (off: on the blades every crease read as noise; the
+ /// outlines alone draw the tufts, the clods and the cut).
+ const INK: f32 = 1.0;
+-const LINE: f32 = 1.8;
++const LINE: f32 = 1.3;
+ /// How readily a depth step draws a line: low, so the outlines fall on the
+ /// slab, the tufts' silhouettes and the stones, never on every blade.
+ const DEPTH_INK: f32 = 2.0;
+ const CREASE: f32 = 0.0;
+ /// How saturated the picture is: the Gothic style's near-monochrome.
+-const SATURATION: f32 = 0.7;
++const SATURATION: f32 = 0.85;
+ /// The grass's height grid's samples along a side (evani-grass's most).
+ const GRID: usize = 129;
+ 
+@@ -222,13 +222,19 @@ fn model(world: &mut World, lay: Lay) -> Option<ModelId> {
+     Some(id)
+ }
+ 
+-/// Lay the grass over the soil: `layers` patches over the patch's square,
+-/// each on the same height grid at `density`.
++/// Lay the grass over the soil: the troughs' and the crests' grass
++/// `layers` times each and the tufts once, over the patch's square, each
++/// kind on its own height grid (`gothic::layer_ground`) at `density`.
+ fn lay_grass(gr: &Grass, lay: Lay, layers: usize, density: f32) -> usize {
+-    let ground = gothic::grass_ground(GRID, lay);
+     gr.clear_patches();
+     let h = lay.side * 0.5;
+-    let laid = (0..layers.clamp(1, 4)).filter(|_| gr.add_patch_on(Patch::new(Kind::Lawn, [-h, -h], [h, h]).feather(0.0).density(density), GRID, &ground).is_some()).count();
++    let mut laid = 0;
++    // The troughs' sward (lawn) and the crests' (the mud kind's slot), each
++    // `layers` times; the tufts (the meadow kind's slot) once.
++    for (layer, kind, times) in [(Layer::Sward, Kind::Lawn, layers.clamp(1, 4)), (Layer::Crest, Kind::Mud, layers.clamp(1, 4)), (Layer::Tufts, Kind::Meadow, 1)] {
++        let ground = gothic::layer_ground(GRID, lay, layer);
++        laid += (0..times).filter(|_| gr.add_patch_on(Patch::new(kind, [-h, -h], [h, h]).feather(0.0).density(density), GRID, &ground).is_some()).count();
++    }
+     note(&format!("turf (Gothic): the short grass laid {laid} times over the soil, the sward over {:.0}% of it", gothic::cover(lay, GRID) * 100.0));
+     laid
+ }
+@@ -267,6 +273,10 @@ pub fn draw(world: &mut World) {
+         for (name, v) in gothic::grass_recipe() {
+             set(&mut reg, name, v);
+         }
++        // The crests', tufts' and troughs' own grass kinds.
++        for (name, v) in gothic::kind_recipes() {
++            set(&mut reg, &name, v);
++        }
+         drop(reg);
+         g.recipe = true;
+         // Nothing of the library is placed: the turf is drawn below.

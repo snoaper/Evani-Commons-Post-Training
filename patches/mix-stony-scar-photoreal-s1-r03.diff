@@ -1,0 +1,876 @@
+diff --git a/crates/evani-procedural-lib/src/stony_scar.rs b/crates/evani-procedural-lib/src/stony_scar.rs
+index 9a828c013af97f0ba4b0aef8c441aa26d9fc9acd..5ffb07e3110a0c4f8a6a68f210c81cee2b0a357a 100644
+--- a/crates/evani-procedural-lib/src/stony_scar.rs
++++ b/crates/evani-procedural-lib/src/stony_scar.rs
+@@ -4,40 +4,53 @@
+ //! finished parts (docs/ASSET_STUDIO_GUIDE.md "Mixes: built as an
+ //! assembly"), here in the photoreal style (Cinematic Realism `WK24`,
+ //! Evani.commons column 147). Each part keeps its own recipe; this file says
+-//! only how they are laid.
++//! only how they are laid (and how their paints' own numbers are set for it).
+ //!
+ //! * The soil is the folded dark loam's paint for a ground it covers
+ //!   ([`crate::linked::surface`], the link's own route, as Turf's) on a
+ //!   block of a steep bank cut out of a hillside: its top climbs evenly from
+ //!   a toe of about a hand's height at the front to the back edge, highest at
+-//!   the back right where a low mound of bedrock lifts it. Down its middle
+-//!   runs a bare worn track (the scar), cut by two or three shallow gullies
+-//!   and finer rills straight down the fall line, strongest on the steep part
+-//!   and fading out at the toe; where it is most worn the soil is a little
+-//!   paler and dustier (the same paint, lightened). Its four cut sides go
+-//!   straight down to the floor in the loam's own compact clod paint, their
+-//!   top edges crumbled, with stones set in them.
++//!   the back right, and a low ridge of bedrock lifts it along the rib.
++//!   Down its middle runs a bare worn track (the scar), cut by two or three
++//!   shallow gullies and softer rills straight down the fall line, strongest
++//!   on the steep part and fading out at the toe; where it is most worn the
++//!   soil is paler and dustier (the same paint, lightened), and pale dusty
++//!   and darker damp patches break up the rest. Its four cut sides go
++//!   straight down to the floor in the loam's plain paint with small stones
++//!   in it, their top edges crumbled, and bigger stones set in them.
+ //! * The rocks are the library's medium rocks ([`crate::medium_rocks::group`],
+ //!   unchanged): its fine dark block (crisp fracture faces, a flat top),
+-//!   more broken by the generator's own `wear` and `rough` params, each
+-//!   tinted (its `color` param) to a weathered grey-brown that varies from
+-//!   rock to rock, each at the link's scale range on the
+-//!   generator's typical size and only where the bank is no steeper than the
+-//!   link's slope band. They stand in a fractured outcrop on the crest at the
+-//!   back right (stood up on end so they rise above the bank's top edge),
+-//!   along the left and right margins and only a few on the open slope;
+-//!   the worn track down the middle stays bare. Each is sunk a third to a
+-//!   half into the bank, and the soil is banked up against its uphill side.
++//!   broken by the generator's own `wear` and `rough` params, its paint set
++//!   for weathered stone (a warm grey, brown stains, pale lichen crusts,
++//!   matte; each rock lighter or darker), each at the link's scale range on
++//!   the generator's typical size and only where the bank is no steeper than
++//!   the link's slope band. Most of them are the bedrock rib: stacks of
++//!   plates (each rock flattened to a plate), all dipping the same way, from
++//!   the crest at the back right down the right side; the rest lie along
++//!   the left and right margins and only a few on the open slope; the worn
++//!   track down the middle stays bare. Each is sunk a third to a half into
++//!   the bank, and the soil is banked up against its uphill side.
+ //! * Fragments broken off them (the same stone's paint, its tones a little
+-//!   apart) lie as real geometry at two sizes: stones of a few centimetres in
+-//!   aprons below the rocks and along the margins, and a layer of grit over
+-//!   the whole bank, thickest round the rocks and in the gullies' floors.
++//!   apart) lie as real geometry at three sizes: cobbles of 10 to 24 cm (a
++//!   few flat fracture faces each) along the margins and the rib and in
++//!   aprons below the rocks, stones of a few centimetres round them, and a
++//!   layer of grit over the whole bank, thickest round the rocks, along the
++//!   rib, in gravel bands down the fall line and in the gullies' floors.
+ //!
+ //! Round 2 (review of round 1, 47.5/100: rocks spread evenly, no rills, a
+ //! flat outline, speckled granite-like rocks sitting on the soil, bark-like
+ //! cut sides): the layout, the bank's form, the gullies, the rock kinds and
+ //! their burial, the cut sides and the scene's camera all redone.
+ //!
++//! Round 3 (review of round 2, 63.3/100): the crest's heap of boulders
++//! became the bedrock rib of stacked plates down the right side; the rocks'
++//! paint matte, lighter, warmer and weathered (no salt-and-pepper grains);
++//! cobbles and more stones on the margins; the soil patchier and calmer, the
++//! finest rills gone; the cut sides an even loam with stones in it; the
++//! studio floor darker and neutral. Not done: the review's grass tufts and
++//! moss (the tree links this mix to its two parts only, loam and medium
++//! rocks; adding a part is the owner's change to the tree).
++//!
+ //! [`photoreal::lay`] is the mesh (what `commons stats` counts for
+ //! `mix-stony-scar` with no style named, as for every photoreal item); the
+ //! proc-field kit's `scar` scene draws it on the grey studio set.
+@@ -106,17 +119,25 @@ pub mod photoreal {
+     pub const KIND: usize = 2;
+     /// The generator's own `rough` (faces' unevenness; its default 0.6) and
+     /// `wear` (how many breaks and flakes; its default 1, up to 1.5): broken
+-    /// rock out of a bank, more fractured than its studio group.
+-    pub const ROUGH: f32 = 0.8;
+-    pub const WEAR: f32 = 1.45;
++    /// rock out of a bank, more fractured than its studio group. Round 3
++    /// (review: "painted dark dash cracks"): fewer, shallower flakes (their
++    /// thin stepped faces drew dark dashes), the faces a little rougher.
++    pub const ROUGH: f32 = 0.9;
++    pub const WEAR: f32 = 1.1;
+     /// The kinds' lengths in the generator's group at its typical size (its
+     /// `GROUP` table), so a rock comes out at the length asked for.
+     const GROUP_LEN: [f32; 5] = [0.8, 0.62, 0.68, 0.65, 0.71];
+-    /// The rocks' weathered grey-brown (sRGB, the paint's colour A): each
+-    /// kind's, before the per-rock variation. The reference's lit rock faces
+-    /// are about 150-165 with red over blue about 25 under the studio key,
+-    /// which draws a lit face at about 1.7 times its paint.
+-    pub const STONE: [u8; 3] = [78, 71, 62];
++    /// The rocks' weathered warm grey (sRGB, the paint's colour A), before
++    /// the per-rock variation. Round 3 (review: "dark olive-khaki and alike
++    /// from stone to stone", lit L 104 against the reference's 127, red over
++    /// blue 17 against 25): lighter and warmer, a neutral grey-brown.
++    pub const STONE: [u8; 3] = [86, 76, 64];
++    /// The stone's weathering (sRGB): brown iron and soil stains (the paint's
++    /// colour B, its dark cloud) and pale grey-green crusts of lichen (colour
++    /// C, its pale cloud), in place of the generator's dark and pale mineral
++    /// grains (round 2's "uniform white salt-and-pepper").
++    pub const STAIN: [u8; 3] = [98, 78, 56];
++    pub const LICHEN: [u8; 3] = [130, 128, 112];
+     /// The bank's own noise seed.
+     pub const SEED: u32 = 0x5c47_0147;
+ 
+@@ -193,14 +214,71 @@ pub mod photoreal {
+         lay.base + lay.rise * p * w
+     }
+ 
+-    /// The crest's bedrock mound (u, v of its middle, height m, spread in u
+-    /// and v): the outcrop stands on it, at the back right.
+-    const CREST: [f32; 5] = [0.93, 0.62, 0.07, 0.14, 0.2];
++    /// The bedrock rib's line (u, v): from the crest at the back right it
++    /// runs down the right side of the bank and dies out a little over half
++    /// way down. Round 3 (review of round 2: "a heap of loose separate
++    /// boulders sitting on the soil; the reference's is a fractured bedrock
++    /// rib of stacked angular plates rising from the bank and running down
++    /// the right side").
++    pub const RIB: [[f32; 2]; 6] = [[0.965, 0.47], [0.93, 0.64], [0.84, 0.79], [0.7, 0.865], [0.53, 0.89], [0.36, 0.885]];
++
++    /// The rib's line in plan (m), each point with the length run so far.
++    fn rib_line(lay: &Lay) -> [([f32; 2], f32); RIB.len()] {
++        let mut out = [([0.0_f32; 2], 0.0_f32); RIB.len()];
++        let mut last: Option<([f32; 2], f32)> = None;
++        for (o, p) in out.iter_mut().zip(RIB) {
++            let q = at_uv(p[0], p[1], lay);
++            let run = last.map_or(0.0, |(a, r)| r + ((q[0] - a[0]).powi(2) + (q[1] - a[1]).powi(2)).sqrt());
++            *o = (q, run);
++            last = Some(*o);
++        }
++        out
++    }
++
++    /// The point `s` of the way down the rib (plan m) and its direction
++    /// there (a plan unit vector, from the crest downwards).
++    fn rib_at(s: f32, lay: &Lay) -> ([f32; 2], [f32; 2]) {
++        let line = rib_line(lay);
++        let total = line.last().map_or(1.0, |(_, r)| r.max(1e-4));
++        let want = s.clamp(0.0, 1.0) * total;
++        for w in line.windows(2) {
++            let [(a, ra), (b, rb)] = [w[0], w[1]];
++            if want <= rb || rb >= total {
++                let t = ((want - ra) / (rb - ra).max(1e-4)).clamp(0.0, 1.0);
++                let d = [b[0] - a[0], b[1] - a[1]];
++                let l = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-4);
++                return ([a[0] + d[0] * t, a[1] + d[1] * t], [d[0] / l, d[1] / l]);
++            }
++        }
++        (line.last().map_or([0.0; 2], |(p, _)| *p), [0.0, 1.0])
++    }
++
++    /// How far plan point (x, z) is from the rib (m) and how far down the
++    /// rib its nearest point is (0 at the crest, 1 where it dies out).
++    pub fn rib_near(x: f32, z: f32, lay: &Lay) -> (f32, f32) {
++        let line = rib_line(lay);
++        let total = line.last().map_or(1.0, |(_, r)| r.max(1e-4));
++        let mut best = (f32::MAX, 0.0_f32);
++        for w in line.windows(2) {
++            let [(a, ra), (b, rb)] = [w[0], w[1]];
++            let d = [b[0] - a[0], b[1] - a[1]];
++            let l2 = (d[0] * d[0] + d[1] * d[1]).max(1e-8);
++            let t = (((x - a[0]) * d[0] + (z - a[1]) * d[1]) / l2).clamp(0.0, 1.0);
++            let q = [a[0] + d[0] * t, a[1] + d[1] * t];
++            let dist = ((x - q[0]).powi(2) + (z - q[1]).powi(2)).sqrt();
++            if dist < best.0 {
++                best = (dist, (ra + (rb - ra) * t) / total);
++            }
++        }
++        best
++    }
+ 
+-    fn mound(u: f32, v: f32) -> f32 {
+-        let du = (u - CREST[0]) / CREST[3];
+-        let dv = (v - CREST[1]) / CREST[4];
+-        CREST[2] * (-(du * du + dv * dv)).exp()
++    /// The bedrock under the rib lifting the soil (m): a low ridge along it,
++    /// highest at the crest, dying out down the bank.
++    fn mound(x: f32, z: f32, lay: &Lay) -> f32 {
++        let (d, s) = rib_near(x, z, lay);
++        let h = 0.11 * (1.0 - 0.7 * s) * (1.0 - smoothstep(0.85, 1.0, s));
++        h * (-(d / 0.3).powi(2)).exp()
+     }
+ 
+     /// The fall line (plan x, z: straight down the bank at its middle) and
+@@ -277,16 +355,19 @@ pub mod photoreal {
+     }
+ 
+     /// The rills: fine runnels between the gullies, down the fall line,
+-    /// strongest in the worn track (m, positive upwards).
++    /// strongest in the worn track (m, positive upwards). Round 3 (review:
++    /// "stretched, streaky soil texture" on the gully and rill walls): the
++    /// finest runnels (a centimetre or two wide, nine times as long) left
++    /// out, the others a little broader and softer-sided: a soft striping
++    /// down the fall line.
+     fn rills(x: f32, z: f32, lay: &Lay) -> f32 {
+         let (down, across) = fall(lay);
+         let (wx, wz) = noise::warp(x, z, SEED ^ 0x41, 1.4, 0.05);
+         let t = wx * across[0] + wz * across[1];
+         let s = wx * down[0] + wz * down[1];
+-        let r = noise::fbm(t * 7.5, s * 0.9, SEED ^ 0x42, 3, 2.0, 0.5);
+-        let fine = noise::fbm(t * 18.0 + 3.7, s * 2.0, SEED ^ 0x43, 2, 2.0, 0.5);
+-        let ch = (1.0 - smoothstep(0.0, 0.12, r.abs())) + 0.5 * (1.0 - smoothstep(0.0, 0.1, fine.abs()));
+-        -lay.rills * 0.32 * ch
++        let r = noise::fbm(t * 6.0, s * 0.9, SEED ^ 0x42, 3, 2.0, 0.5);
++        let ch = 1.0 - smoothstep(0.0, 0.16, r.abs());
++        -lay.rills * 0.3 * ch * ch * (3.0 - 2.0 * ch)
+     }
+ 
+     /// How much the cut edges have crumbled away at plan point (x, z) (m).
+@@ -310,7 +391,7 @@ pub mod photoreal {
+     /// banked against the rocks.
+     pub fn top(x: f32, z: f32, lay: &Lay) -> f32 {
+         let (u, v) = uv(x, z, lay);
+-        let mut y = bank(u, v, lay) + mound(u, v);
++        let mut y = bank(u, v, lay) + mound(x, z, lay);
+         let worn = track(x, z, lay);
+         // Low slumps and lumps over the bank (calmer on the worn track),
+         // fading out at the toe so the front cut side stays even.
+@@ -348,44 +429,118 @@ pub mod photoreal {
+         pub seed: u32,
+         /// The generator's rock kind ([`KIND`]).
+         pub kind: usize,
+-        /// Whether it is one of the crest's outcrop (stood up on end).
++        /// Whether it is one of the bedrock rib's plates.
+         pub crag: bool,
++        /// A plate's strike (a plan unit vector along the rib, downwards), how
++        /// far its top dips towards the outside (radians), the share of its
++        /// stack's lowest plate's height under the soil, the place on the rib
++        /// its stack stands on (plan m) and how far it stands over the stack's
++        /// lowest plate (m).
++        pub dir: [f32; 2],
++        pub dip: f32,
++        pub sink: f32,
++        pub root: [f32; 2],
++        pub lift: f32,
++    }
++
++    /// How many places down the rib hold a stack of plates (at the default
++    /// count), and how thick a plate is: the share of its generator form's
++    /// height kept.
++    pub const STATIONS: usize = 7;
++    pub const PLATE: f32 = 0.46;
++
++    /// The bedrock rib: at each place down it a stack of plates, the strata
++    /// of the bedrock broken out of the bank (three at the crest, two half
++    /// way down, one where the rib dies out). Every plate of a stack lies
++    /// along the rib and dips the same way, towards the outside; each one up
++    /// is a little shorter, stands on the one below and is stepped back
++    /// (outwards: up the bank at the crest, towards the right edge lower
++    /// down), so the stack's broken edges rise as ledges facing the worn
++    /// track and down the slope. The places are close enough that the
++    /// stacks touch, one rib from the crest down; the biggest at the crest.
++    fn rib(lay: &Lay, share: f32, cos_max: f32, out: &mut Vec<Rock>) {
++        let ([lo, hi], _) = link();
++        let [hx, hz] = half(lay);
++        let n = ((STATIONS as f32) * share).round().clamp(2.0, 16.0) as usize;
++        for k in 0..n {
++            let i = 9000 + k as u32 * 4;
++            let s = ((k as f32 + 0.5 + 0.4 * (sh::rnd(SEED, i, 81) - 0.5)) / n as f32).clamp(0.0, 1.0);
++            let (p, tan) = rib_at(s, lay);
++            if normal(p[0], p[1], lay)[1] < cos_max {
++                continue;
++            }
++            let outward = [tan[1], -tan[0]];
++            let big = 1.0 - 0.7 * s;
++            let layers = if s < 0.35 {
++                3
++            } else if s < 0.7 {
++                2
++            } else {
++                1
++            };
++            let len0 = ROCK_SIZE * (lo + (hi - lo) * (big * (0.7 + 0.3 * sh::rnd(SEED, i, 83))).clamp(0.0, 1.0));
++            let turn = (sh::rnd(SEED, i, 86) - 0.5) * 0.3;
++            let (sn, cs) = turn.sin_cos();
++            let dir = [tan[0] * cs - tan[1] * sn, tan[0] * sn + tan[1] * cs];
++            let dip = (14.0 + 12.0 * sh::rnd(SEED, i, 87)).to_radians();
++            let sink = 0.5 + 0.1 * sh::rnd(SEED, i, 88);
++            let mut lift = 0.0_f32;
++            for l in 0..layers {
++                let j = i + l;
++                let len = (len0 * 0.86_f32.powi(l as i32)).max(ROCK_SIZE * lo);
++                let back = l as f32 * len0 * 0.3 + (sh::rnd(SEED, j, 84) - 0.5) * 0.04;
++                let along = (sh::rnd(SEED, j, 85) - 0.5) * 0.08;
++                let at = [p[0] + outward[0] * back + tan[0] * along, p[1] + outward[1] * back + tan[1] * along];
++                // Clear of the side and front cut edges; the crest's may
++                // reach the back one.
++                if at[0].abs() > hx - len * 0.4 - 0.03 || at[1] > hz - len * 0.45 - 0.04 || at[1] < -hz + 0.05 {
++                    continue;
++                }
++                out.push(Rock { at, len, yaw: 0.0, seed: 0x0147_0000 ^ j.wrapping_mul(0x9e37_79b9), kind: KIND, crag: true, dir, dip, sink, root: p, lift });
++                lift += len * 0.8 * PLATE * (0.3 + 0.12 * sh::rnd(SEED, j, 89));
++            }
++        }
+     }
+ 
+-    /// Where the rocks gather: clusters (u, v of the middle, how far round
+-    /// it in m, how many of the default 18, the size share range in the
+-    /// link's scale range, outcrop?).
+-    type Zone = ([f32; 2], f32, f32, [f32; 2], bool);
+-    const ZONES: [Zone; 8] = [
+-        // The crest's outcrop at the back right.
+-        ([0.85, 0.6], 0.44, 8.0, [0.45, 0.88], true),
+-        // Under the crest, at the right margin.
+-        ([0.64, 0.89], 0.26, 2.0, [0.35, 0.95], false),
+-        // Lower down the right margin.
+-        ([0.36, 0.86], 0.3, 2.0, [0.25, 1.0], false),
++    /// Where the other rocks gather: clusters (u, v of the middle, how far
++    /// round it in m, how many of the default 18, the size share range in
++    /// the link's scale range). Round 3 (review: "too few stones overall
++    /// ... 18 rocks of one size"): more of them on the margins, mostly small
++    /// ones, a few large.
++    type Zone = ([f32; 2], f32, f32, [f32; 2]);
++    const ZONES: [Zone; 9] = [
++        // Fallen off the rib, just inside it.
++        ([0.62, 0.74], 0.2, 1.0, [0.0, 0.7]),
++        // Lower down the right margin, where the rib dies out.
++        ([0.26, 0.86], 0.3, 2.0, [0.0, 0.9]),
+         // Up the left margin.
+-        ([0.74, 0.13], 0.32, 3.0, [0.2, 0.75], false),
++        ([0.76, 0.11], 0.32, 2.0, [0.0, 0.8]),
+         // Half way down the left margin.
+-        ([0.44, 0.1], 0.22, 1.0, [0.1, 0.6], false),
++        ([0.47, 0.09], 0.24, 2.0, [0.0, 0.7]),
+         // At the front left corner.
+-        ([0.14, 0.15], 0.26, 1.0, [0.05, 0.5], false),
++        ([0.15, 0.13], 0.25, 1.0, [0.0, 0.5]),
+         // One on the open slope beside the track.
+-        ([0.45, 0.62], 0.45, 1.0, [0.1, 0.65], false),
++        ([0.45, 0.62], 0.4, 1.0, [0.1, 0.65]),
+         // At the front right.
+-        ([0.14, 0.82], 0.2, 1.0, [0.1, 0.5], false),
++        ([0.13, 0.78], 0.2, 1.0, [0.0, 0.5]),
++        // On the crest at the back left.
++        ([0.92, 0.2], 0.2, 1.0, [0.0, 0.6]),
++        // Under the crest, left of the rib.
++        ([0.82, 0.45], 0.2, 1.0, [0.0, 0.6]),
+     ];
+ 
+-    /// The rocks the bank holds, zone by zone (seeded throws), each at the
+-    /// link's scale range and never where the bank is steeper than the
+-    /// link's slope band, apart from one another, and none on the worn
+-    /// track.
++    /// The rocks the bank holds: the rib's plates, then the others zone by
++    /// zone (seeded throws), each at the link's scale range and never where
++    /// the bank is steeper than the link's slope band, the others apart from
++    /// one another, and none on the worn track.
+     pub fn rocks(lay: &Lay) -> Vec<Rock> {
+         let ([lo, hi], max_slope) = link();
+         let share = lay.rocks.clamp(0.0, 40.0) / 18.0;
+         let cos_max = max_slope.to_radians().cos();
+         let [hx, hz] = half(lay);
+         let mut out: Vec<Rock> = Vec::new();
+-        for (zi, (mid, reach, n, kr, crag)) in ZONES.iter().enumerate() {
++        rib(lay, share.max(0.3), cos_max, &mut out);
++        for (zi, (mid, reach, n, kr)) in ZONES.iter().enumerate() {
+             let want = (n * share).round() as usize;
+             let mut got = 0;
+             let c = at_uv(mid[0], mid[1], lay);
+@@ -399,34 +554,82 @@ pub mod photoreal {
+                 let d = reach * sh::rnd(SEED, i, 2).sqrt();
+                 let (x, z) = (c[0] + a.cos() * d, c[1] + a.sin() * d * 1.2);
+                 let t = sh::rnd(SEED, i, 4);
+-                let k = kr[0] + (kr[1] - kr[0]) * if *crag { t } else { t * t };
++                let k = kr[0] + (kr[1] - kr[0]) * t * t;
+                 let len = ROCK_SIZE * (lo + (hi - lo) * k);
+-                // Clear of the cut edges (the outcrop may reach the back one).
+-                let back = if *crag { 0.05 } else { len * 0.45 + 0.04 };
++                // Clear of the cut edges.
++                let back = len * 0.45 + 0.04;
+                 if x.abs() > hx - len * 0.45 - 0.04 || z > hz - len * 0.45 - 0.04 || z < -hz + back {
+                     continue;
+                 }
+-                if !*crag && track(x, z, lay) > 0.35 {
++                if track(x, z, lay) > 0.35 {
+                     continue;
+                 }
+                 if normal(x, z, lay)[1] < cos_max {
+                     continue;
+                 }
+-                let gap = if *crag { 0.58 } else { 0.85 };
+                 let clear = out.iter().all(|r| {
+                     let d = ((r.at[0] - x).powi(2) + (r.at[1] - z).powi(2)).sqrt();
+-                    d > (r.len + len) * 0.5 * gap
++                    d > (r.len + len) * 0.5 * 0.85
+                 });
+                 if !clear {
+                     continue;
+                 }
+-                out.push(Rock { at: [x, z], len, yaw: sh::rnd(SEED, i, 5) * sh::TAU, seed: 0x0147_0000 ^ i.wrapping_mul(0x9e37_79b9), kind: KIND, crag: *crag });
++                out.push(Rock { at: [x, z], len, yaw: sh::rnd(SEED, i, 5) * sh::TAU, seed: 0x0147_0000 ^ i.wrapping_mul(0x9e37_79b9), kind: KIND, crag: false, dir: [1.0, 0.0], dip: 0.0, sink: 0.0, root: [x, z], lift: 0.0 });
+                 got += 1;
+             }
+         }
+         out
+     }
+ 
++    /// How many cobbles lie on the bank at the default stone count.
++    pub const COBBLES: f32 = 48.0;
++
++    /// The cobbles: stones of 10 to 24 cm broken off the rocks (a few flat
++    /// fracture faces each, [`cobble`], in the rocks' stone: a generator
++    /// rock costs some 2,000 triangles at any size, 48 of them would double
++    /// the budget), along the left margin, down the inside of the rib and in
++    /// aprons below the rocks, never on the worn track. Round 3 (review: "the reference's left margin and right rib
++    /// carry many small-to-medium stones with gravel aprons").
++    pub fn cobbles(lay: &Lay, rocks: &[Rock]) -> Vec<Rock> {
++        let [hx, hz] = half(lay);
++        let (down, across) = fall(lay);
++        let want = (COBBLES * lay.stones.max(0.0)).round() as usize;
++        let mut out: Vec<Rock> = Vec::new();
++        for i in 0..(want as u32 * 30) {
++            if out.len() >= want {
++                break;
++            }
++            let len = 0.1 + 0.14 * sh::rnd(SEED ^ 0x3c, i, 1).powf(1.5);
++            let pick = sh::rnd(SEED ^ 0x3c, i, 2);
++            let (x, z) = if pick < 0.45 && !rocks.is_empty() {
++                // Below a rock: its apron.
++                let r = &rocks[(sh::rnd(SEED ^ 0x3c, i, 3) * rocks.len() as f32) as usize % rocks.len()];
++                let along = r.len * (0.55 + 1.2 * sh::rnd(SEED ^ 0x3c, i, 4));
++                let off = (sh::rnd(SEED ^ 0x3c, i, 5) - 0.5) * r.len * 1.3;
++                (r.at[0] + down[0] * along + across[0] * off, r.at[1] + down[1] * along + across[1] * off)
++            } else {
++                let x = sh::range(SEED ^ 0x3c, i, 6, -hx, hx);
++                let z = sh::range(SEED ^ 0x3c, i, 7, -hz, hz);
++                let (u, v) = uv(x, z, lay);
++                let (d, s) = rib_near(x, z, lay);
++                let margin = smoothstep(0.24, 0.06, v) + (1.0 - smoothstep(0.15, 0.4, d)) * (1.0 - smoothstep(0.9, 1.1, s)) + 0.5 * smoothstep(0.86, 0.96, u);
++                if sh::rnd(SEED ^ 0x3c, i, 8) > 0.05 + 0.8 * margin {
++                    continue;
++                }
++                (x, z)
++            };
++            if x.abs() > hx - len * 0.5 - 0.03 || z.abs() > hz - len * 0.5 - 0.03 || track(x, z, lay) > 0.3 {
++                continue;
++            }
++            let clear = rocks.iter().chain(out.iter()).all(|r| ((r.at[0] - x).powi(2) + (r.at[1] - z).powi(2)).sqrt() > (r.len + len) * 0.5 * 0.9);
++            if !clear {
++                continue;
++            }
++            out.push(Rock { at: [x, z], len, yaw: sh::rnd(SEED ^ 0x3c, i, 9) * sh::TAU, seed: 0x0c47_0000 ^ i.wrapping_mul(0x85eb_ca6b), kind: KIND, crag: false, dir: [1.0, 0.0], dip: 0.0, sink: 0.0, root: [x, z], lift: 0.0 });
++        }
++        out
++    }
++
+     /// The soil banked against the rocks at plan point (x, z) (m): a low
+     /// ring round each, highest against its uphill side.
+     fn berm(x: f32, z: f32, rocks: &[Rock], down: [f32; 2]) -> f32 {
+@@ -488,20 +691,34 @@ pub mod photoreal {
+         m
+     }
+ 
+-    /// Stand an outcrop rock up on end at plan point `at`: its long axis
+-    /// pitched `pitch` radians up from level and pointing up the bank
+-    /// (`uphill`, turned `yaw` off it), so its broad face looks down the
+-    /// slope, then sunk until `sink` of its height is under the soil at its
+-    /// middle.
+-    fn stand_up(mut m: Mesh, at: [f32; 2], uphill: [f32; 2], yaw: f32, pitch: f32, sink: f32, lay: &Lay) -> Mesh {
+-        turn(&mut m, [0.0, 0.0, 1.0], pitch);
+-        let head = uphill[1].atan2(uphill[0]);
+-        turn(&mut m, [0.0, 1.0, 0.0], -head + yaw);
++    /// Lay one of the rib's plates (rock `r`, mesh `m` with its length along
++    /// x and its foot at y = 0): the rock flattened to a plate ([`PLATE`] of
++    /// its height), its length along the strike `r.dir`, its top dipping
++    /// `r.dip` towards the outside (right of the strike: up the bank at the
++    /// crest, towards the right edge lower down), so its raised broken edge
++    /// faces the worn track and down the slope; then set `r.sink` of its
++    /// height under the soil at its stack's place on the rib, raised by
++    /// `r.lift` onto the plates under it.
++    fn plate(mut m: Mesh, r: &Rock, lay: &Lay) -> Mesh {
++        geo::transform(&mut m, [1.0, PLATE, 1.0], [0.0; 3]);
++        let out = [r.dir[1], -r.dir[0]];
++        let (ds, dc) = r.dip.sin_cos();
++        let t = [r.dir[0], 0.0, r.dir[1]];
++        let n = [out[0] * ds, dc, out[1] * ds];
++        let s = cross(t, n);
++        for v in &mut m.vertices {
++            let (p, q) = ([v[0], v[1], v[2]], [v[3], v[4], v[5]]);
++            for k in 0..3 {
++                v[k] = t[k] * p[0] + n[k] * p[1] + s[k] * p[2];
++                v[3 + k] = t[k] * q[0] + n[k] * q[1] + s[k] * q[2];
++            }
++        }
++        let (at, sink) = (r.at, r.sink);
+         let (lo, hi) = geo::bounds(&m);
+         let mid = [(lo[0] + hi[0]) * 0.5, (lo[2] + hi[2]) * 0.5];
+-        let ground = top(at[0], at[1], lay);
++        let ground = top(r.root[0], r.root[1], lay);
+         let h = hi[1] - lo[1];
+-        geo::transform(&mut m, [1.0; 3], [at[0] - mid[0], ground - lo[1] - sink * h, at[1] - mid[1]]);
++        geo::transform(&mut m, [1.0; 3], [at[0] - mid[0], ground - lo[1] - sink * h + r.lift, at[1] - mid[1]]);
+         m
+     }
+ 
+@@ -532,28 +749,40 @@ pub mod photoreal {
+         b.finish()
+     }
+ 
+-    /// The generator's colour param that turns rock `r`'s kind into its
+-    /// weathered grey-brown, each rock a little apart (lighter or darker,
+-    /// warmer or cooler).
+-    fn tone(r: &Rock) -> [f32; 3] {
+-        let base = STONE;
+-        let lum = 0.88 + 0.22 * sh::rnd(r.seed, 1, 61);
+-        let warm = (sh::rnd(r.seed, 2, 62) - 0.5) * 0.1;
+-        let lin = base.map(srgb_to_linear);
+-        [lin[0] * lum * (1.0 + warm), lin[1] * lum, lin[2] * lum * (1.0 - warm)]
++    /// Rock `r`'s paint: the generator's broken-rock paint with its colours
++    /// and grains set for weathered stone out of a bank (round 3, review:
++    /// "uniform white salt-and-pepper dots on every rock, a wet glossy sheen
++    /// ... the reference's stones are matte, weathered, lichen-stained"):
++    /// colour A the warm grey ([`STONE`]), each rock lighter or darker by
++    /// about 15 levels and a little warmer or cooler; its broad cloud (the
++    /// paint's mottle) turned to brown stains ([`STAIN`], colour B) and pale
++    /// lichen crusts ([`LICHEN`], colour C); fewer dark grains and no pale
++    /// ones; fully rough.
++    fn stone_paint(s: Surface, r: &Rock) -> Surface {
++        let lum = 0.74 + 0.4 * sh::rnd(r.seed, 1, 61);
++        let warm = (sh::rnd(r.seed, 2, 62) - 0.5) * 0.14;
++        let lin = |c: [u8; 3], f: f32| {
++            let l = c.map(srgb_to_linear);
++            [l[0] * f * (1.0 + warm), l[1] * f, l[2] * f * (1.0 - warm)]
++        };
++        s.set_colour(0, lin(STONE, lum))
++            .set_colour(1, lin(STAIN, lum.sqrt()))
++            .set_colour(2, lin(LICHEN, lum.sqrt()))
++            .number(0, 1.0)
++            .number(4, 0.12)
++            .number(5, 0.0)
++            .number(6, 0.35 + 0.2 * sh::rnd(r.seed, 3, 63))
+     }
+ 
+-    /// One rock of the medium rocks, as the generator makes it (its group's
+-    /// rock of kind `r.kind`, every rock its own kind, at the length asked
+-    /// for), tinted by [`tone`] as its `color` param tints it, its foot
+-    /// centred on the origin.
++    /// One rock of the medium rocks, as the generator makes it (its fine dark
++    /// block, kind [`KIND`]: the group with its `mix` param at 0 lays every
++    /// rock as that block, the first at 0.8 of the typical size, so one call
++    /// makes one rock at the length asked for), painted by [`stone_paint`],
++    /// its foot centred on the origin.
+     fn rock_part(r: &Rock, density: f32) -> Option<(Mesh, Surface)> {
+-        let k = r.kind.min(4);
+-        let size = r.len * ROCK_SIZE / GROUP_LEN[k];
+-        let p = crate::medium_rocks::group(k as u32 + 1, size, crate::medium_rocks::COLOR, ROUGH, 1.0, WEAR, r.seed, density).into_iter().nth(k)?;
+-        // The generator's own tint (its `color` param moves colour A to the
+-        // param over its default, B and C kept in step): the same call.
+-        let s = p.surface?.tint(tone(r));
++        let size = r.len * ROCK_SIZE / GROUP_LEN[0];
++        let p = crate::medium_rocks::group(1, size, crate::medium_rocks::COLOR, ROUGH, 0.0, WEAR, r.seed, density).into_iter().next()?;
++        let s = stone_paint(p.surface?, r);
+         let mut m = p.mesh;
+         let (lo, hi) = geo::bounds(&m);
+         geo::transform(&mut m, [1.0; 3], [-(lo[0] + hi[0]) * 0.5, -lo[1], -(lo[2] + hi[2]) * 0.5]);
+@@ -594,6 +823,51 @@ pub mod photoreal {
+         m
+     }
+ 
++    /// A cobble `len` long: a round stone (an icosphere's 80 faces) broken
++    /// by six to nine fracture planes, each flattening a cap of it to one
++    /// flat face, then made flatter and narrower than long; each triangle
++    /// shaded flat, so a fracture face reads as one crisp facet. Its foot at
++    /// y = 0 round the origin.
++    fn cobble(seed: u32, len: f32) -> Mesh {
++        let src = sh::icosphere(1);
++        let cuts: Vec<([f32; 3], f32)> = (0..6 + (sh::rnd(seed, 0, 90) * 4.0) as u32)
++            .map(|k| {
++                let n = geo::normalize([sh::rnd(seed, k, 91) - 0.5, (sh::rnd(seed, k, 92) - 0.3) * 0.8, sh::rnd(seed, k, 93) - 0.5]);
++                (n, sh::range(seed, k, 94, 0.4, 0.74))
++            })
++            .collect();
++        let flat = sh::range(seed, 1, 95, 0.45, 0.7);
++        let wide = sh::range(seed, 2, 96, 0.65, 0.9);
++        let pos: Vec<[f32; 3]> = src
++            .vertices
++            .iter()
++            .map(|v| {
++                let mut p = geo::normalize([v[0], v[1], v[2]]);
++                for (n, d) in &cuts {
++                    let over = p[0] * n[0] + p[1] * n[1] + p[2] * n[2] - d;
++                    if over > 0.0 {
++                        p = [p[0] - n[0] * over, p[1] - n[1] * over, p[2] - n[2] * over];
++                    }
++                }
++                [p[0] * len * 0.5, p[1] * len * 0.5 * flat, p[2] * len * 0.5 * wide]
++            })
++            .collect();
++        let mut b = MeshBuilder::new();
++        for t in src.indices.as_chunks::<3>().0 {
++            let p = t.map(|k| pos.get(k as usize).copied().unwrap_or([0.0; 3]));
++            let e1 = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
++            let e2 = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
++            let n = geo::normalize(cross(e1, e2));
++            let a = b.vertex(p[0], n);
++            let c = b.vertex(p[1], n);
++            let d = b.vertex(p[2], n);
++            b.tri(a, c, d);
++        }
++        let mut m = b.finish();
++        sh::to_ground(&mut m);
++        m
++    }
++
+     /// A unit octahedron (counter-clockwise from outside).
+     fn octahedron() -> Mesh {
+         let mut b = MeshBuilder::new();
+@@ -615,28 +889,45 @@ pub mod photoreal {
+         [k(0.74, 11), k(0.95, 12), k(1.12, 13)]
+     }
+ 
+-    /// The soil's paints: the loam as folded for a ground it covers, and on
+-    /// the worn track the same paint a step and two steps paler and dustier
+-    /// (its red pulled back a little, as dry dust on worn soil); the cut
+-    /// sides as the folded heap paints its clods (its clod tone and pale
+-    /// grain, clump 0.85: a compact face with the grain and few pores), an
+-    /// even dark loam. (Round 2 tried the heap's body tone on the top: a
+-    /// grey mauve beside the reference's warm tan.)
+-    fn soil_paints(paint: &Surface) -> ([Surface; 3], Surface) {
++    /// The soil's paints: the loam as folded for a ground it covers; on the
++    /// worn track the same paint a step and two steps paler and dustier (its
++    /// red pulled back a little, as dry dust on worn soil); and a step darker
++    /// in damper patches off the track. Round 3 (review: "the soil is too
++    /// even, mid-scale mottle 5 against 9"): the pale and dark patches are
++    /// broken up over the whole bank at a few tens of centimetres (see
++    /// [`soil`]), the loam's pale grains drawn a little closer to its earth,
++    /// and its crumb a little closer (clump 0.9, worn soil trodden down:
++    /// fewer pores and lower lumps, whose shade drew long streaks down the
++    /// gully walls at 1), so the grain reads as texture rather than
++    /// speckle. The cut
++    /// sides take the loam's plain paint (no crumb: round 2's crumb drew
++    /// near-black pores on the front face) in the folded heap's clod tone,
++    /// with small stones set in it as the ground recipe sets stones in a
++    /// soil (number 1 their size, about 2.5 cm, number 2 how many), in a
++    /// grey-brown stone tone close to the loam's: dark loam with embedded
++    /// stones (a paler stone and more of them read as polka dots); its clump
++    /// (number 6, the plain paint's 7 cm cloud) low, so the face reads as one
++    /// even loam rather than camouflage blotches. (Round 2 tried
++    /// the heap's body tone on the top: a grey mauve beside the reference's
++    /// warm tan.)
++    fn soil_paints(paint: &Surface) -> ([Surface; 4], Surface) {
+         let lin = |c: [u8; 3]| c.map(srgb_to_linear);
+         let a = paint.colour(0);
+-        let dust = |f: [f32; 3]| paint.tint([a[0] * f[0], a[1] * f[1], a[2] * f[2]]);
+-        let cut = paint.set_colour(0, lin(CUT[0])).set_colour(1, lin(CUT[1])).number(6, 0.85);
+-        ([*paint, dust([1.1, 1.15, 1.18]), dust([1.2, 1.3, 1.36])], cut)
++        let b = paint.colour(1);
++        let top = paint.set_colour(1, [a[0] + (b[0] - a[0]) * 0.7, a[1] + (b[1] - a[1]) * 0.7, a[2] + (b[2] - a[2]) * 0.7]).number(6, 0.9);
++        let dust = |f: [f32; 3]| top.tint([a[0] * f[0], a[1] * f[1], a[2] * f[2]]);
++        let cut = paint.extras(0).set_colour(0, lin(CUT[0])).set_colour(1, lin(CUT[1])).number(1, 0.04).number(2, 0.12).number(6, 0.3);
++        ([top, dust([1.04, 1.07, 1.09]), dust([1.1, 1.15, 1.18]), dust([0.84, 0.84, 0.84])], cut)
+     }
+ 
+-    /// The folded dark loam heap's own clod tone and its pale grain (sRGB;
+-    /// the soil module's CLOD and SPECK[1]): the cut sides' paint.
+-    const CUT: [[u8; 3]; 2] = [[110, 91, 79], [142, 119, 102]];
++    /// The cut sides' paint (sRGB): the folded dark loam heap's own clod tone
++    /// (the soil module's CLOD) a step darker, and the stones set in it.
++    const CUT: [[u8; 3]; 2] = [[96, 80, 68], [106, 97, 88]];
+ 
+-    /// The soil: its top (three tones, by how worn it is) and its four cut
+-    /// sides, the top banked against `rocks`.
+-    fn soil(lay: &Lay, rocks: &[Rock]) -> ([Mesh; 3], Mesh) {
++    /// The soil: its top (four tones: by how worn it is, and in pale dusty
++    /// and darker damp patches over the bank) and its four cut sides, the top
++    /// banked against `rocks`.
++    fn soil(lay: &Lay, rocks: &[Rock]) -> ([Mesh; 4], Mesh) {
+         let [hx, hz] = half(lay);
+         let (down, _) = fall(lay);
+         let surf = |x: f32, z: f32| top(x, z, lay) + berm(x, z, rocks, down);
+@@ -658,13 +949,19 @@ pub mod photoreal {
+                 let a = (j * row + i) as u32;
+                 let r = row as u32;
+                 b.quad(a, a + r, a + r + 1, a + 1);
+-                // How worn: the track's share, broken up a little.
++                // How worn: the track's share, broken up into patches of a
++                // few tens of centimetres (pale dust) and, off the track,
++                // darker damp patches.
+                 let (x, z) = ((px(i) + px(i + 1)) * 0.5, (pz(j) + pz(j + 1)) * 0.5);
+-                let w = track(x, z, lay) + 0.22 * noise::fbm(x * 4.3 - 2.0, z * 4.3 + 1.1, SEED ^ 0x81, 3, 2.0, 0.55);
+-                let t = if w > 0.74 {
++                let patch = noise::fbm(x * 2.2 - 2.0, z * 2.2 + 1.1, SEED ^ 0x81, 3, 2.0, 0.55);
++                let w = 0.85 * track(x, z, lay) + 0.34 * patch + 0.12 * noise::fbm(x * 7.0 + 0.6, z * 7.0 - 1.9, SEED ^ 0x82, 2, 2.0, 0.5);
++                let damp = noise::fbm(x * 1.6 + 5.1, z * 1.6 - 3.3, SEED ^ 0x83, 3, 2.0, 0.55);
++                let t = if w > 0.7 {
+                     2
+-                } else if w > 0.44 {
++                } else if w > 0.36 {
+                     1
++                } else if damp < -0.2 {
++                    3
+                 } else {
+                     0
+                 };
+@@ -674,10 +971,10 @@ pub mod photoreal {
+         // Normals from the whole top, so the tones share them at their seams.
+         let mut whole = b.finish();
+         smooth_normals(&mut whole);
+-        let mut tops: [MeshBuilder; 3] = Default::default();
+-        let mut map = vec![[u32::MAX; 3]; whole.vertices.len()];
++        let mut tops: [MeshBuilder; 4] = Default::default();
++        let mut map = vec![[u32::MAX; 4]; whole.vertices.len()];
+         for (q, t) in &quads {
+-            let t = (*t).min(2);
++            let t = (*t).min(3);
+             let mut ids = [0u32; 4];
+             let (Some(slots), Some(b)) = (map.get_mut(..), tops.get_mut(t)) else { continue };
+             for (k, &vi) in q.iter().enumerate() {
+@@ -753,8 +1050,9 @@ pub mod photoreal {
+         (tops, sides)
+     }
+ 
+-    /// The stony soil scar laid: the soil (its top in three tones and its
+-    /// cut sides), each rock its own part, the fragments in three tones.
++    /// The stony soil scar laid: the soil (its top in four tones and its
++    /// cut sides), each rock and cobble its own part (the rib's rocks laid as
++    /// plates), the fragments in three tones.
+     /// Standing on the floor (y = 0), its centre over the origin.
+     pub fn lay(lay: Lay) -> Vec<Part> {
+         let paint = crate::linked::surface(super::SOIL, super::PHOTOREAL).unwrap_or_else(crate::soil::ground);
+@@ -764,8 +1062,8 @@ pub mod photoreal {
+         let mut parts: Vec<Part> = tops.into_iter().zip(tones).filter(|(m, _)| !m.indices.is_empty()).map(|(m, s)| Part::surfaced(m, s)).collect();
+         parts.push(Part::surfaced(sides, wall));
+         let (down, across) = fall(&lay);
+-        let uphill = [-down[0], -down[1]];
+         let surf = |x: f32, z: f32| top(x, z, &lay) + berm(x, z, &rocks, down);
++        let cobbles = cobbles(&lay, &rocks);
+         let mut stone: Option<Surface> = None;
+         for r in &rocks {
+             let density = if r.crag { ROCK_DENSITY[0] } else { ROCK_DENSITY[1] };
+@@ -773,11 +1071,8 @@ pub mod photoreal {
+             let (_, hi) = geo::bounds(&m);
+             let height = hi[1].max(0.01);
+             let placed = if r.crag {
+-                // Stood up on end, broad face down the slope, tipped a
+-                // little each its own way: a fractured outcrop.
+-                let pitch = (16.0 + 22.0 * sh::rnd(r.seed, 3, 71)).to_radians();
+-                let yaw = (sh::rnd(r.seed, 4, 72) - 0.5) * 0.9;
+-                stand_up(m, r.at, uphill, yaw, pitch, lay.sink * 0.85, &lay)
++                // A plate of the bedrock rib.
++                plate(m, r, &lay)
+             } else {
+                 // Lying with the bank, a third to a half under the soil.
+                 let sink = lay.sink * (0.8 + 0.3 * sh::rnd(r.seed, 5, 73));
+@@ -795,11 +1090,11 @@ pub mod photoreal {
+         let (ix, iz) = (hx - 0.03, hz - 0.03);
+         let inside = |x: f32, z: f32| x.abs() < ix && z.abs() < iz;
+         let amount = lay.stones.max(0.0);
+-        let on_rock = |x: f32, z: f32, k: f32| rocks.iter().any(|r| (r.at[0] - x).powi(2) + (r.at[1] - z).powi(2) < (r.len * k).powi(2));
++        let on_rock = |x: f32, z: f32, k: f32| rocks.iter().chain(cobbles.iter()).any(|r| (r.at[0] - x).powi(2) + (r.at[1] - z).powi(2) < (r.len * k).powi(2));
+         // Stones of a few centimetres: most in aprons below the rocks (and
+         // banked on their uphill side), the rest along the margins and the
+         // crest; hardly any on the worn track.
+-        let n_stones = (210.0 * amount) as u32;
++        let n_stones = (260.0 * amount) as u32;
+         let mut laid = 0u32;
+         for i in 0..n_stones * 8 {
+             if laid >= n_stones {
+@@ -815,7 +1110,8 @@ pub mod photoreal {
+                 let x = sh::range(SEED, i, 33, -ix, ix);
+                 let z = sh::range(SEED, i, 34, -iz, iz);
+                 let (u, v) = uv(x, z, &lay);
+-                let margin = smoothstep(0.25, 0.08, v) + smoothstep(0.78, 0.94, v) + smoothstep(0.82, 0.95, u);
++                let rib = 1.0 - smoothstep(0.1, 0.45, rib_near(x, z, &lay).0);
++                let margin = smoothstep(0.25, 0.08, v) + smoothstep(0.78, 0.94, v) + smoothstep(0.82, 0.95, u) + rib;
+                 let keep = 0.08 + 0.6 * margin - 0.5 * track(x, z, &lay);
+                 if sh::rnd(SEED, i, 35) > keep {
+                     continue;
+@@ -832,9 +1128,18 @@ pub mod photoreal {
+             geo::merge(&mut bins[(sh::rnd(SEED, i, 38) * 3.0) as usize % 3], &placed);
+             laid += 1;
+         }
++        // The cobbles, each in one of the three stone tones, a third to a
++        // half in the soil.
++        for (i, c) in cobbles.iter().enumerate() {
++            let i = i as u32;
++            let m = cobble(c.seed, c.len);
++            let height = geo::bounds(&m).1[1];
++            let placed = set_in(m, c.at, c.yaw, 0.8, height * 0.2, height * (0.25 + 0.2 * sh::rnd(c.seed, i, 74)), &lay);
++            geo::merge(&mut bins[(sh::rnd(c.seed, i, 75) * 3.0) as usize % 3], &bury(&placed, &surf));
++        }
+         // Grit: a fine gravel layer over the whole bank, thick round the
+         // rocks and in the gullies' floors, thinner on the worn track.
+-        let n_grit = (1200.0 * amount) as u32;
++        let n_grit = (1400.0 * amount) as u32;
+         laid = 0;
+         for i in 0..n_grit * 5 {
+             if laid >= n_grit {
+@@ -848,7 +1153,13 @@ pub mod photoreal {
+                 let off = (d[0] * across[0] + d[1] * across[1]).abs();
+                 along > -r.len * 0.7 && along < r.len * 1.7 && off < r.len * 0.8
+             });
+-            let keep = 0.3 + 0.45 * gullies(x, z, &lay).1 + if near { 0.6 } else { 0.0 } - 0.18 * track(x, z, &lay);
++            // Gravel bands down the fall line (round 3: "the reference's scar
++            // has dusty patches, gravel bands"), and thick along the rib.
++            let t = x * across[0] + z * across[1];
++            let along = x * down[0] + z * down[1];
++            let band = smoothstep(0.15, 0.4, noise::fbm(t * 4.5 + 2.3, along * 0.8, SEED ^ 0x78, 2, 2.0, 0.5));
++            let rib = 1.0 - smoothstep(0.1, 0.4, rib_near(x, z, &lay).0);
++            let keep = 0.22 + 0.45 * gullies(x, z, &lay).1 + 0.45 * band + 0.4 * rib + if near { 0.6 } else { 0.0 } - 0.18 * track(x, z, &lay);
+             if sh::rnd(SEED ^ 0x77, i, 42) > keep || on_rock(x, z, 0.38) {
+                 continue;
+             }
+@@ -918,12 +1229,23 @@ mod tests {
+             assert!(n[1] >= max_slope.to_radians().cos() - 1e-4, "{r:?}");
+             assert_eq!(r.kind, KIND, "{r:?}");
+         }
+-        // The crest's outcrop holds several of them, at the back right.
+-        let crest: Vec<_> = rocks.iter().filter(|r| r.crag).collect();
+-        assert!(crest.len() >= 5, "{}", crest.len());
+-        for r in &crest {
++        // The bedrock rib holds a dozen or more of them as plates: on its
++        // line, from the crest at the back right down the right side, all
++        // dipping the same way (out of the rib), the biggest at the crest.
++        let rib: Vec<_> = rocks.iter().filter(|r| r.crag).collect();
++        assert!(rib.len() >= 10, "{}", rib.len());
++        for r in &rib {
+             let (u, v) = uv(r.at[0], r.at[1], &lay);
+-            assert!(u > 0.66 && v > 0.35, "{r:?}");
++            assert!(rib_near(r.at[0], r.at[1], &lay).0 < 0.4 && u > 0.3 && v > 0.4, "{r:?}");
++            assert!(r.dip > 0.2 && r.dip < 0.5 && (r.dir[0].hypot(r.dir[1]) - 1.0).abs() < 1e-3, "{r:?}");
++        }
++        assert!(rib.iter().any(|r| uv(r.at[0], r.at[1], &lay).0 > 0.85), "no plate at the crest");
++        assert!(rib.iter().any(|r| uv(r.at[0], r.at[1], &lay).0 < 0.6), "the rib stops at the crest");
++        // Cobbles of 10 to 24 cm lie along the margins, none on the track.
++        let cobbles = cobbles(&lay, &rocks);
++        assert!(cobbles.len() >= 30, "{}", cobbles.len());
++        for c in &cobbles {
++            assert!(c.len >= 0.1 && c.len <= 0.24 && track(c.at[0], c.at[1], &lay) <= 0.3, "{c:?}");
+         }
+     }
+ 
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs b/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
+index 7894870ee21ef982939ba4d542e8365f3e198378..56a808cefc6abe6af52e96ef45fd94f15096e99a 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
+@@ -47,21 +47,26 @@ const FOV: f32 = 18.0;
+ /// The key light's heading off the camera's (degrees; negative: from the
+ /// left), elevation, size (degrees), strength, the even fill and the
+ /// exposure. Round 2: high and from the left, as the reference's (its top
+-/// lit, its front cut face in half shade, its right side in shade).
+-const SUN: f32 = -105.0;
++/// lit, its front cut face in half shade, its right side in shade). Round 3
++/// (review: "the slab's cast shadow is weak"): a little further round to the
++/// left and stronger, over a weaker fill, so the block's shadow falls darker
++/// on the floor to its right.
++const SUN: f32 = -118.0;
+ const SUN_EL: f32 = 60.0;
+ const SOFT: f32 = 10.0;
+-const LIGHT: f32 = 6.0;
+-const FILL: f32 = 1.0;
++const LIGHT: f32 = 6.6;
++const FILL: f32 = 0.72;
+ const EXPOSURE: f32 = 0.5;
+ /// How much the ambient occlusion darkens the soil round the rocks and in
+ /// the rills.
+ const AO: f32 = 0.85;
+ /// The studio's warm mid grey (linear, before the exposure): the backdrop,
+ /// and the floor (drawn at twice it). The reference: backdrop about 124,
+-/// 120, 119, floor 137 to 117.
++/// 120, 119, floor 137 to 117. Round 3 (review: "floor too bright and warm,
++/// lit 148 against 134, red over blue 8 against 4"): darker, and a touch
++/// blue so the warm light draws it neutral (measured 136, 136, 134).
+ const BACK: [f32; 3] = [0.478, 0.462, 0.462];
+-const FLOOR: [f32; 3] = [0.13, 0.126, 0.128];
++const FLOOR: [f32; 3] = [0.106, 0.104, 0.111];
+ 
+ #[derive(Debug, Clone, Copy)]
+ pub struct ScarScene {

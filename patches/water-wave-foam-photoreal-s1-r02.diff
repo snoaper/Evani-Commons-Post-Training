@@ -1,0 +1,1668 @@
+diff --git a/crates/evani-procedural-lib/src/foam.rs b/crates/evani-procedural-lib/src/foam.rs
+index bc7e4a2d00f5a5d9728558a477992eda27be626a..1fb516e5c95f821a7f590da476418f903c33e591 100644
+--- a/crates/evani-procedural-lib/src/foam.rs
++++ b/crates/evani-procedural-lib/src/foam.rs
+@@ -1,51 +1,79 @@
+ //! Wave foam (`water-wave-foam`, Evani.commons column 143, photoreal): the
+ //! foam a broken wave leaves on the sea, lying on plain, dark, nearly flat
+-//! water. Along the front of the plot a patch of fresh white foam, thick and
+-//! full of round bubble holes of every size; behind it the foam thins into
+-//! lace (a net of bubbly strands, wide in places, broken in others), and
+-//! further back only long, broken streaks are left, fewer and fainter until
+-//! they fade out at `reach`.
++//! water. Along the front of the plot a patch of fresh foam, a white film
++//! full of round bubble holes of every size packed so close that only thin
++//! bridges are left between them; behind it the patch opens into big holes
++//! and breaks up into lace, a net of thin strands along curving wave crests
++//! with brighter clumps where the crest swells; further back only faint,
++//! broken hairlines are left along the crests, fading out at `reach`.
+ //!
+-//! The foam is real geometry: a sheet cut out of a field by marching squares
+-//! (its outline, the bubble holes and the strands are the mesh's own edges),
+-//! raised a little over the water and rounded at its edges, so it catches the
+-//! light like a thick, soft layer. The grid is fine where the bubbles are
+-//! small (3.5 cm at the front) and coarser behind, where the foam is
+-//! strands and streaks; each band's grid is twice its front neighbour's,
+-//! and the shared row is matched so no crack opens between them. The foam is
+-//! drawn in three shades by its thickness: white where it is thick, greyer
+-//! towards its thin edges and in the thin strands, where the dark water
+-//! shows through it.
++//! The foam is a film in the water's own surface, no thicker than a sheet of
++//! paper: no walls, no slab. It is cut out of a thickness field by marching
++//! triangles into four tones, from a grey, see-through film at its frayed
++//! edges and over the film-covered bubbles (the dark water shows through) up
++//! to a thick white core, so its edges thin into the water instead of
++//! ending in a step. It takes the water's own smooth normal (the brightest
++//! tones a slight bubbly jitter of it), so no facets show.
++//!
++//! The grid follows the view the foam is laid out for (a player standing
++//! just in front of its front edge, eye 1.6 m over the water, looking back
++//! over it): its columns fan out with distance and its rows are about the
++//! same height on screen near (where the bubbles are) and much finer far
++//! back, where the hairlines are a pixel or two high. Triangles are only
++//! made where there is foam.
+ //!
+ //! The water is a sheet with a low swell and two short wave trains across it
+ //! (a few centimetres), only the foam's staging. The front of the plot is +z
+-//! (the plot's `size` square is centred on the origin); a player standing
+-//! just in front of it, looking back over it, sees the fresh foam at their
+-//! feet and the streaks fading into the distance.
++//! (the plot's `size` square is centred on the origin).
+ //!
+-//! Written fresh for Evani.Dev (marching squares and cell noise are standard
+-//! techniques); nothing copied.
++//! Written fresh for Evani.Dev (marching triangles, jittered-grid cell noise
++//! and bubble packing are standard techniques); nothing copied.
++
++use std::collections::HashMap;
+ 
+ use evani_procedural::{Output, ParamSpec as P, Part, Values, geo, noise};
+ 
+-/// Fresh foam (linear): a bright, slightly cool white.
+-pub const FOAM: [f32; 3] = [0.86, 0.88, 0.89];
++/// Fresh foam (linear): a bright white, a little cool.
++pub const FOAM: [f32; 3] = [0.86, 0.885, 0.92];
+ /// The plain dark water under it (linear, a dark grey-teal).
+-pub const WATER: [f32; 3] = [0.011, 0.019, 0.019];
++pub const WATER: [f32; 3] = [0.046, 0.055, 0.054];
+ /// The plot's width by default (m).
+ pub const SIZE: f32 = 60.0;
+ /// How far back from the front the foam reaches by default (m).
+ pub const REACH: f32 = 50.0;
+ 
+ pub const PARAMS: [P; 6] = [
+-    P::num("size", SIZE, 8.0, 200.0).unit("m").describe("Width of the square of water (m)"),
+-    P::num("reach", REACH, 6.0, 190.0).unit("m").describe("How far back from the front the foam reaches before it fades out (m)"),
+-    P::num("fresh", 1.0, 0.0, 2.0).describe("Depth of the fresh, thick foam patch along the front (1: about 3.6 m; 0: none)"),
++    P::num("size", SIZE, 8.0, 200.0)
++        .unit("m")
++        .describe("Width of the square of water (m)"),
++    P::num("reach", REACH, 6.0, 190.0)
++        .unit("m")
++        .describe("How far back from the front the foam reaches before it fades out (m)"),
++    P::num("fresh", 1.0, 0.0, 2.0).describe(
++        "Depth of the fresh, bubbly foam patch along the front (1: about 3.4 m; 0: none)",
++    ),
+     P::num("lace", 1.0, 0.0, 2.0).describe("Width of the foam's lace and streaks (0: none)"),
+     P::color("color", FOAM).describe("Foam colour"),
+     P::color("water", WATER).describe("Water colour"),
+ ];
+ 
++/// The view the grid is laid out for: the eye's height over the water (m)...
++const EYE: f32 = 1.6;
++/// ...how far in front of the front edge it stands (m)...
++const STAND: f32 = 0.5;
++/// ...and one screen pixel's angle (rad): 36 degrees of view over 941 rows.
++const PX: f32 = 0.000_668;
++
++/// The foam's tones: where the thickness passes each of these, the next
++/// tone starts (under the first: open water).
++const LEVELS: [f32; TONE_COUNT] = [0.12, 0.36, 0.6, 0.82];
++/// Each tone's share of the foam colour over the water's.
++const TONES: [f32; TONE_COUNT] = [0.26, 0.48, 0.72, 0.96];
++/// Each tone's look material: all wet, as the water is (the look's glass is
++/// its white, smooth material; the foam's own colour does the rest).
++const MATERIALS: [&str; TONE_COUNT] = ["glass", "glass", "glass", "glass"];
++const TONE_COUNT: usize = 4;
++
+ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+     t * t * (3.0 - 2.0 * t)
+@@ -55,69 +83,365 @@ fn fbm(x: f32, z: f32, seed: u32, octaves: u32) -> f32 {
+     noise::fbm2(x, z, seed, octaves, 2.0, 0.5)
+ }
+ 
+-/// Cell noise in metres, cells `kx` by `kz` (m): the distance from (x, z) to
+-/// the nearest cell edge, measured on the ground whatever the cells'
+-/// stretch, the distance to the nearest cell's point, and that cell's hash
+-/// in [0, 1).
+-fn cells(x: f32, z: f32, kx: f32, kz: f32, seed: u32) -> (f32, f32, f32) {
+-    let (sx, sz) = (x / kx, z / kz);
+-    let (xi, zi) = (sx.floor() as i32, sz.floor() as i32);
+-    // (squared distance, point x, point z, cell hash) of the nearest two.
+-    let mut near = [(f32::MAX, 0.0f32, 0.0f32, 0.0f32); 2];
+-    for j in -1..=1 {
+-        for i in -1..=1 {
+-            let (cx, cz) = (xi + i, zi + j);
+-            let px = cx as f32 + 0.15 + 0.7 * noise::hash2(cx, cz, seed);
+-            let pz = cz as f32 + 0.15 + 0.7 * noise::hash2(cx, cz, seed ^ 0x5bd1_e995);
+-            let d2 = (px - sx) * (px - sx) + (pz - sz) * (pz - sz);
+-            let c = (d2, px, pz, noise::hash2(cx, cz, seed ^ 0x27d4_eb2f));
+-            if d2 < near[0].0 {
+-                near[1] = near[0];
+-                near[0] = c;
+-            } else if d2 < near[1].0 {
+-                near[1] = c;
++/// Ground metres per screen pixel at `d` back, across (x) and along (z).
++fn px(d: f32) -> (f32, f32) {
++    let g = (d + STAND).max(0.3);
++    let s2 = g * g + EYE * EYE;
++    (s2.sqrt() * PX, s2 * PX / EYE)
++}
++
++/// Bubble holes of one size: a round hole about every `cell` m (on a
++/// jittered grid), each as wide as a share of the way to its nearest
++/// neighbour, so the foam between them is a net of thin bridges. Some holes
++/// are covered by a thin film of foam (the water shows grey through it).
++struct Bubbles {
++    cell: f32,
++    i0: i32,
++    j0: i32,
++    ni: i32,
++    nj: i32,
++    /// Per grid cell: x, z, radius (0: no hole), film (1: a film-covered
++    /// hole, 0: an open one), and the turn of its wobble (cos, sin).
++    pts: Vec<[f32; 6]>,
++}
++
++impl Bubbles {
++    /// Over x in `[-xh, xh]` and z in `[z0, z1]`. `fill(x, z, hash)` says
++    /// whether a hole is there, how far to its nearest neighbour it reaches
++    /// and how wide a bridge it leaves to the bigger holes already made,
++    /// which it keeps out of (`room`: the distance to their edges); a hole
++    /// with no room is left out. So each size fills the gaps between the
++    /// bigger ones, and the foam is a net of thin bridges.
++    fn new(
++        cell: f32,
++        (xh, z0, z1): (f32, f32, f32),
++        seed: u32,
++        (film_share, rmax): (f32, f32),
++        fill: impl Fn(f32, f32, f32) -> Option<(f32, f32)>,
++        room: &dyn Fn(f32, f32) -> f32,
++    ) -> Self {
++        let i0 = (-xh / cell).floor() as i32 - 1;
++        let j0 = (z0 / cell).floor() as i32 - 1;
++        let ni = ((xh / cell).ceil() as i32 + 1 - i0 + 1).max(1);
++        let nj = ((z1 / cell).ceil() as i32 + 1 - j0 + 1).max(1);
++        let mut pts = vec![[0.0f32; 6]; (ni * nj) as usize];
++        let mut fills = vec![(0.0f32, 0.0f32); (ni * nj) as usize];
++        for j in 0..nj {
++            for i in 0..ni {
++                let (ci, cj) = (i0 + i, j0 + j);
++                let x = (ci as f32 + 0.12 + 0.76 * noise::hash2(ci, cj, seed)) * cell;
++                let z = (cj as f32 + 0.12 + 0.76 * noise::hash2(ci, cj, seed ^ 0x68e3_1da4)) * cell;
++                let k = (j * ni + i) as usize;
++                let turn = noise::hash2(ci, cj, seed ^ 0x7f4a_7c15) * std::f32::consts::TAU;
++                pts[k] = [x, z, 0.0, 0.0, turn.cos(), turn.sin()];
++                if let Some(f) = fill(x, z, noise::hash2(ci, cj, seed ^ 0x1b56_c4e9)) {
++                    fills[k] = f;
++                    let h = noise::hash2(ci, cj, seed ^ 0x3c6e_f372);
++                    pts[k][3] = if h < film_share { 1.0 } else { 0.0 };
++                }
++            }
++        }
++        // Each hole reaches its share of the way to its nearest neighbour,
++        // and keeps a bridge's width from the bigger holes.
++        let mut r = vec![0.0f32; pts.len()];
++        for j in 0..nj {
++            for i in 0..ni {
++                let k = (j * ni + i) as usize;
++                let (f, bridge) = fills[k];
++                if f <= 0.0 {
++                    continue;
++                }
++                let mut nn = f32::MAX;
++                for dj in -1..=1 {
++                    for di in -1..=1 {
++                        let (a, b) = (i + di, j + dj);
++                        if (di, dj) == (0, 0)
++                            || a < 0
++                            || b < 0
++                            || a >= ni
++                            || b >= nj
++                            || fills[(b * ni + a) as usize].0 <= 0.0
++                        {
++                            continue;
++                        }
++                        let q = pts[(b * ni + a) as usize];
++                        nn = nn
++                            .min(((q[0] - pts[k][0]).powi(2) + (q[1] - pts[k][1]).powi(2)).sqrt());
++                    }
++                }
++                let rr = (0.5 * f * nn)
++                    .min(rmax * cell)
++                    .min(room(pts[k][0], pts[k][1]) - bridge);
++                r[k] = if rr < 0.12 * cell { 0.0 } else { rr };
++            }
++        }
++        for (p, r) in pts.iter_mut().zip(r) {
++            p[2] = r;
++        }
++        Self {
++            cell,
++            i0,
++            j0,
++            ni,
++            nj,
++            pts,
++        }
++    }
++
++    /// At (x, z): the distance (m) outside the nearest open hole and outside
++    /// the nearest film-covered one (negative inside).
++    fn at(&self, x: f32, z: f32) -> (f32, f32) {
++        let (ci, cj) = (
++            (x / self.cell).floor() as i32 - self.i0,
++            (z / self.cell).floor() as i32 - self.j0,
++        );
++        let (mut open, mut film) = (1.0f32, 1.0f32);
++        for j in cj - 1..=cj + 1 {
++            for i in ci - 1..=ci + 1 {
++                if i < 0 || j < 0 || i >= self.ni || j >= self.nj {
++                    continue;
++                }
++                let p = self.pts[(j * self.ni + i) as usize];
++                if p[2] <= 0.0 {
++                    continue;
++                }
++                let (dx, dz) = (x - p[0], z - p[1]);
++                let l = (dx * dx + dz * dz).sqrt();
++                let e = if l > 1e-6 {
++                    l - p[2] * wobble(dx / l, dz / l, p[4], p[5])
++                } else {
++                    -p[2]
++                };
++                if p[3] > 0.0 {
++                    film = film.min(e);
++                } else {
++                    open = open.min(e);
++                }
+             }
+         }
++        (open, film)
+     }
+-    let (a, b) = (near[0], near[1]);
+-    let (mut nx, mut nz) = (b.1 - a.1, b.2 - a.2);
+-    let l = (nx * nx + nz * nz).sqrt().max(1e-6);
+-    nx /= l;
+-    nz /= l;
+-    let (mx, mz) = ((a.1 + b.1) * 0.5, (a.2 + b.2) * 0.5);
+-    // The bisector's distance in cell space, then on the ground: a line
+-    // whose cell-space normal is n has the ground normal (nx/kx, nz/kz).
+-    let ds = ((sx - mx) * nx + (sz - mz) * nz).abs();
+-    let g = ((nx / kx) * (nx / kx) + (nz / kz) * (nz / kz)).sqrt().max(1e-6);
+-    let centre = (((sx - a.1) * kx).powi(2) + ((sz - a.2) * kz).powi(2)).sqrt();
+-    (ds / g, centre, a.3)
+ }
+ 
+-/// Round bubble holes of one size: the distance (m) outside the nearest
+-/// hole (negative inside it). A `share` of the cells (of `cell` m) hold a
+-/// hole, its radius from `rmin` to `rmax` of the cell.
+-fn holes(x: f32, z: f32, cell: f32, share: f32, rmin: f32, rmax: f32, seed: u32) -> f32 {
+-    let (_, c, h) = cells(x, z, cell, cell, seed);
+-    if h >= share {
+-        return 1.0;
++/// A hole's outline at the direction (c, s) from its centre, turned by its
++/// own (tc, ts): a little lumpy, about ten percent either way.
++fn wobble(c: f32, s: f32, tc: f32, ts: f32) -> f32 {
++    let (c, s) = (c * tc - s * ts, s * tc + c * ts);
++    1.0 + 0.07 * (3.0 * s - 4.0 * s * s * s) + 0.05 * (2.0 * c * c - 1.0)
++}
++
++impl Bubbles {
++    /// Every hole as a flat disc lying just over the water (an open one in
++    /// the water's own colour into `open`, a film-covered one into `film`),
++    /// where it is in the foam (`outline` at its centre over minus its
++    /// radius, in `metres`; else over zero): its outline follows its wobble, a segment every few screen
++    /// pixels.
++    fn discs(
++        &self,
++        f: &Field,
++        outline: &dyn Fn(f32, f32) -> f32,
++        metres: bool,
++        open: &mut geo::MeshBuilder,
++        film: &mut geo::MeshBuilder,
++    ) {
++        for p in &self.pts {
++            let r = p[2];
++            if r <= 0.0 {
++                continue;
++            }
++            let (x, z) = (p[0], p[1]);
++            let d = f.back(z);
++            if x.abs() > f.spread(d) || outline(x, z) < if metres { -r } else { 0.0 } {
++                continue;
++            }
++            let lift = 0.0006 + 0.0002 * d;
++            let n = ((std::f32::consts::TAU * r / (px(d).0 * 6.0)).round() as usize).clamp(6, 20);
++            let b = if p[3] > 0.0 { &mut *film } else { &mut *open };
++            let c = b.vertex([x, surface(x, z, f.seed) + lift, z], normal(x, z, f.seed));
++            let ring: Vec<u32> = (0..n)
++                .map(|k| {
++                    let a = k as f32 / n as f32 * std::f32::consts::TAU;
++                    let (ca, sa) = (a.cos(), a.sin());
++                    let rr = r * wobble(ca, sa, p[4], p[5]);
++                    let (vx, vz) = (x + rr * ca, z + rr * sa);
++                    b.vertex(
++                        [vx, surface(vx, vz, f.seed) + lift, vz],
++                        normal(vx, vz, f.seed),
++                    )
++                })
++                .collect();
++            // The angle runs from +x towards +z: clockwise seen from above,
++            // so each triangle goes centre, next, this.
++            for k in 0..n {
++                b.tri(c, ring[(k + 1) % n], ring[k]);
++            }
++        }
+     }
+-    c - cell * (rmin + (rmax - rmin) * (h / share))
+ }
+ 
+-/// The foam's field: positive (about metres in from its edge) where there is
+-/// foam, negative over open water.
++/// The foam's thickness field.
+ struct Field {
+     half: f32,
+     reach: f32,
+     fresh: f32,
+     lace: f32,
+     seed: u32,
++    small: Bubbles,
++    medium: Bubbles,
++    big: Bubbles,
++    /// The holes in the lace bands behind the patch.
++    lace_holes: Bubbles,
++}
++
++/// How far back the fresh patch reaches at x (m): about 3.4 m, ragged.
++fn patch_end(x: f32, fresh: f32, seed: u32) -> f32 {
++    if fresh <= 0.0 {
++        return 0.0;
++    }
++    (3.4 + 1.0 * fbm(x * 0.17, 3.7, seed ^ 0x21, 2) + 0.45 * fbm(x * 0.6, 1.1, seed ^ 0x22, 2))
++        * fresh
++}
++
++/// How far into the patch (0 at its front, 1 at its back edge) a point is.
++fn patch_u(x: f32, d: f32, fresh: f32, seed: u32) -> f32 {
++    let end = patch_end(x, fresh, seed);
++    ((d - 1.5) / (end - 1.5).max(0.5)).clamp(0.0, 1.0)
+ }
+ 
+ impl Field {
+     fn new(v: &Values, seed: u32) -> Self {
+         let half = v.f("size").max(1.0) * 0.5;
+-        Self { half, reach: v.f("reach").min(half * 2.0).max(2.0), fresh: v.f("fresh").max(0.0), lace: v.f("lace").max(0.0), seed }
++        let fresh = v.f("fresh").max(0.0);
++        let (s, h) = (seed, half);
++        let end = 3.4 * 1.6 * fresh + 1.5;
++        let xh = (0.65 + 0.62 * end).min(half) + 0.5;
++        let (z0, z1) = (half - end - 1.0, half);
++        let u = move |x: f32, z: f32| patch_u(x, h - z, fresh, s);
++        let area = (xh, z0, z1);
++        // The bridges between holes: about half a centimetre to a centimetre
++        // at the front, thinner towards the patch's back, where it frays into
++        // lace.
++        let bridge = move |x: f32, z: f32, r: f32| 0.003 + 0.006 * (1.0 - u(x, z)) * (0.5 + r);
++        // Big dark gaps first, few at the front, many at the back, where the
++        // patch breaks up into lace...
++        let big = Bubbles::new(
++            0.5,
++            area,
++            s ^ 0x33,
++            (0.1, 0.85),
++            move |x, z, r| {
++                let u = u(x, z);
++                (r < 0.1 + 0.7 * u).then_some((0.62 + 0.33 * u, 0.0))
++            },
++            &|_, _| f32::MAX,
++        );
++        // ...middling bubbles between them...
++        // Thick foam in places (fewer middling bubbles, more small ones).
++        let thick =
++            move |x: f32, z: f32| smoothstep(-0.25, 0.3, fbm(x * 0.7, z * 0.9, s ^ 0x35, 2));
++        let medium = Bubbles::new(
++            0.13,
++            area,
++            s ^ 0x32,
++            (0.22, 0.8),
++            move |x, z, r| {
++                (r < 0.92 - 0.55 * thick(x, z)).then_some((0.8 + 0.18 * r, bridge(x, z, r)))
++            },
++            &|x, z| {
++                let (o, f) = big.at(x, z);
++                o.min(f)
++            },
++        );
++        // ...and small ones in what is left.
++        let small = Bubbles::new(
++            0.055,
++            area,
++            s ^ 0x31,
++            (0.3, 0.75),
++            move |x, z, r| (r < 0.92).then_some((0.86 + 0.12 * r, bridge(x, z, r))),
++            &|x, z| {
++                let (o, f) = big.at(x, z);
++                let (o2, f2) = medium.at(x, z);
++                o.min(f).min(o2).min(f2)
++            },
++        );
++        // The lace bands' holes, bigger, over the middle distance.
++        let lace_holes = Bubbles::new(
++            0.42,
++            (
++                (0.65 + 0.62 * BAND_END).min(half) + 0.5,
++                half - BAND_END - 0.5,
++                half - BAND_START + 0.5,
++            ),
++            s ^ 0x34,
++            (0.3, 0.8),
++            |_, _, r| (r < 0.85).then_some((0.75 + 0.2 * r, 0.0)),
++            &|_, _| f32::MAX,
++        );
++        Self {
++            half,
++            reach: v.f("reach").min(half * 2.0).max(2.0),
++            fresh,
++            lace: v.f("lace").max(0.0),
++            seed,
++            small,
++            medium,
++            big,
++            lace_holes,
++        }
++    }
++
++    /// The lines' bends: long sweeps and shorter wiggles.
++    fn warp(&self, x: f32, z: f32) -> (f32, f32) {
++        let s = self.seed;
++        (
++            x + 2.2 * fbm(x * 0.1, z * 0.22, s ^ 0x11, 3)
++                + 0.6 * fbm(x * 0.45, z * 0.9, s ^ 0x12, 2),
++            z + 1.6 * fbm(x * 0.1 + 31.7, z * 0.22, s ^ 0x13, 3)
++                + 0.45 * fbm(x * 0.45 + 9.1, z * 0.9, s ^ 0x14, 2),
++        )
++    }
++
++    /// The crest field (warped): its zero lines are the wave crests the foam
++    /// lies along.
++    fn crest(&self, wx: f32, wz: f32) -> f32 {
++        fbm(wx * 0.12, wz * 0.4, self.seed ^ 0x41, 3)
++    }
++
++    /// The lace field (warped): its zero lines are the finer net.
++    fn lace_net(&self, wx: f32, wz: f32) -> f32 {
++        fbm(wx * 0.6, wz * 1.05, self.seed ^ 0x51, 2)
++    }
++
++    /// A crest's gap field: where it is under zero the crest has broken off.
++    fn crest_gap(&self, wx: f32, wz: f32, d: f32) -> f32 {
++        (0.32 - 0.0065 * d) - fbm(wx * 0.11, wz * 0.28, self.seed ^ 0x43, 2)
++    }
++
++    /// The lace bands at (x, z), as [`Field::at`]: a band of foam along a
++    /// crest line, wider in its clumps, broken where the crest is (the holes
++    /// in it are discs).
++    fn band(&self, x: f32, z: f32) -> [f32; 3] {
++        let d = self.back(z);
++        if self.lace <= 0.0 || !(BAND_START..=BAND_END).contains(&d) {
++            return [-1.0, 1.0, 0.0];
++        }
++        let s = self.seed;
++        let (wx, wz) = self.warp(x, z);
++        let c = self.crest(wx, wz);
++        let clump = smoothstep(-0.1, 0.45, fbm(wx * 0.3, wz * 0.6, s ^ 0x46, 3));
++        let on = smoothstep(0.0, 0.12, self.crest_gap(wx, wz, d));
++        let grow =
++            smoothstep(BAND_START, BAND_START + 1.6, d) * (1.0 - smoothstep(13.0, BAND_END, d));
++        let hw = (0.08 + 0.12 * (1.0 - smoothstep(9.0, 16.0, d)))
++            * clump
++            * clump
++            * on
++            * grow
++            * self.lace;
++        let outline = (hw - c.abs()).min((self.spread(d) - x.abs()) * 0.1);
++        let dens = (0.55 + 0.45 * clump) * (1.0 - 0.35 * smoothstep(7.0, 18.0, d));
++        [outline, 1.0, dens]
+     }
+ 
+     /// How far back from the front (m).
+@@ -125,373 +449,694 @@ impl Field {
+         self.half - z
+     }
+ 
+-    /// The half width (m) the foam spreads to at `d` back: it fans out from
+-    /// the fresh patch as it drifts back.
++    /// The half width (m) of the fan the foam covers at `d` back.
+     fn spread(&self, d: f32) -> f32 {
+-        (2.6 + 0.62 * d.max(0.0)) * 1.14
++        (0.65 + 0.62 * d.max(0.0)).min(self.half)
+     }
+ 
+-    fn at(&self, x: f32, z: f32) -> f32 {
+-        let s = self.seed;
++    /// The fresh patch at (x, z): its outline, about the distance (m) in
++    /// from its nearest edge (negative over open water, in a hole or past
++    /// its edges); the film-covered bubbles' outline the same way (negative
++    /// inside one: a thin film the water shows grey through); and the
++    /// foam's thickness there, 0..1 (its tone, by [`LEVELS`]). They are
++    /// apart so each outline stays a true distance: cut on the grid, a round
++    /// gap stays round.
++    fn at(&self, x: f32, z: f32) -> [f32; 3] {
+         let d = self.back(z);
+-        // The pattern wanders: a slow warp (swirls of a few metres) and a
+-        // quicker one.
+-        let wx = x + 1.5 * fbm(x * 0.21, z * 0.21, s ^ 0x11, 3) + 0.35 * fbm(x * 0.8, z * 0.8, s ^ 0x12, 2);
+-        let wz = z + 1.5 * fbm(x * 0.21 + 31.7, z * 0.21, s ^ 0x13, 3) + 0.35 * fbm(x * 0.8 + 9.1, z * 0.8, s ^ 0x14, 2);
+-
+-        // Bubble holes: big dark gaps, open bubbles, small bubbles.
+-        let big = holes(wx, wz, 0.95, 0.4, 0.14, 0.38, s ^ 0x31);
+-        let mid = holes(wx, wz, 0.32, 0.82, 0.22, 0.48, s ^ 0x32);
+-        let small = holes(x, z, 0.15, 0.72, 0.25, 0.45, s ^ 0x33);
+-
+-        // The fresh patch along the front: thick foam from about half a
+-        // metre back to `end`, its far edge ragged, broken by the holes.
+-        let mut f = -1.0f32;
+-        if self.fresh > 0.0 {
+-            let end = 3.6 * self.fresh + 1.4 * fbm(x * 0.21, 4.7, s ^ 0x21, 2);
+-            let start = d - 0.45 - 0.25 * fbm(x * 0.8, 1.3, s ^ 0x22, 2);
+-            let body = start.min(end - d) * 0.6 + 0.35 * fbm(wx * 0.45, wz * 0.45, s ^ 0x23, 3);
+-            f = body.min(big).min(mid).min(small);
+-        }
+-
+-        if self.lace > 0.0 {
+-            // The lace: a net of bubbly strands, stretched along the wave
+-            // crests (x), wider in places, broken more and more further back.
+-            let (e1, _, _) = cells(wx, wz, 2.0, 1.15, s ^ 0x41);
+-            let wide = fbm(x * 0.22, z * 0.4, s ^ 0x42, 2);
+-            let w1 = (0.045 + 0.0065 * d) * (0.6 + 2.2 * (wide + 0.05).max(0.0)) * (1.0 - smoothstep(14.0, 28.0, d)) * self.lace;
+-            let brk1 = (0.38 - 0.02 * d.max(0.0)) - fbm(x * 0.28, z * 0.5, s ^ 0x43, 2);
+-            let lace = (0.5 * w1 - e1).min(brk1 * 0.6).min(small).min(mid + 0.03);
+-            // Behind it, long broken streaks, fewer and thinner until they
+-            // fade out at the reach.
+-            let (e2, _, _) = cells(wx, wz, 7.5, 2.8, s ^ 0x51);
+-            let fade = smoothstep(7.0, 15.0, d) * (1.0 - smoothstep(self.reach - 14.0, self.reach, d));
+-            let w2 = (0.05 + 0.005 * d) * fade * (0.5 + 1.4 * (fbm(x * 0.1, z * 0.25, s ^ 0x52, 2) + 0.15).max(0.0)) * self.lace;
+-            let brk2 = (0.05 - 0.006 * d) - fbm(x * 0.09, z * 0.22, s ^ 0x53, 2);
+-            let streak = (0.5 * w2 - e2).min(brk2 * 1.5);
+-            f = f.max(lace).max(streak);
+-        }
+-
+-        // It thins out towards the sides of its fan and ends inside the plot.
+-        let side = (self.spread(d) * (1.0 + 0.12 * fbm(z * 0.08, 2.2, s ^ 0x61, 2)) - x.abs()) * 0.15;
+-        let plot = (self.half - x.abs() - 0.2).min(self.half + z - 0.2).min(d - 0.3);
+-        f.min(side).min(plot)
+-    }
+-
+-    /// The foam's rounding (m): how far in from its edge it reaches its
+-    /// full thickness (finer at the front, where the bubbles are small).
+-    fn round(&self, d: f32) -> f32 {
+-        0.015 + 0.01 * d.max(0.0)
+-    }
+-
+-    /// The full thickness (m): about 4 cm of fresh foam at the front, about
+-    /// a centimetre in the streaks.
+-    fn thick(&self, d: f32) -> f32 {
+-        0.012 + 0.028 * (-d.max(0.0) / 5.0).exp()
+-    }
+-
+-    /// How high the foam's base floats over the water (m), against
+-    /// z-fighting far off.
+-    fn lift(&self, d: f32) -> f32 {
+-        0.006 + 0.0005 * d.max(0.0)
++        if self.fresh <= 0.0
++            || d < 1.1
++            || d > self.reach
++            || d > patch_end(x, self.fresh, self.seed) + 1.0
++        {
++            return [-1.0, 1.0, 0.0];
++        }
++        let s = self.seed;
++        // The big gaps are cut out of the sheet; the smaller bubbles are
++        // discs drawn on it (Bubbles::discs).
++        let (o3, f3) = self.big.at(x, z);
++        let end = patch_end(x, self.fresh, s);
++        let u = patch_u(x, d, self.fresh, s);
++        // Its front edge just out of the picture, its back edge ragged, its
++        // sides at the fan's edge.
++        let front = d - 1.47 - 0.05 * fbm(x * 0.9, 0.3, s ^ 0x23, 2);
++        let side = self.spread(d) - x.abs() - 0.02;
++        let outline = o3
++            .min(front)
++            .min((end - d) * 0.3)
++            .min(side)
++            .min(self.half - 0.2 - x.abs());
++        // Thicker, whiter puffs and thinner, greyer film, a metre or two
++        // across; the film thins towards the patch's back and its edges.
++        let puff = fbm(x * 0.8, z * 1.0, s ^ 0x75, 3) + 0.35 * fbm(x * 3.2, z * 3.2, s ^ 0x76, 2);
++        let mut dens = (0.86 + 0.7 * puff).clamp(0.3, 1.0)
++            * (1.0 - 0.45 * u)
++            * (1.0 - smoothstep(self.reach - 16.0, self.reach, d));
++        dens *= 0.55 + 0.45 * smoothstep(0.0, 0.25, (end - d) * 0.3);
++        [outline, f3, dens]
+     }
+ }
+ 
+ /// The water's surface height (m): a low swell from the sea (crests along x)
+ /// and two shorter wave trains across it, a few centimetres in all, its
+-/// troughs over y = 0 (the asset's base: a host's ground plane there hid
+-/// the foam in the troughs in bands).
++/// troughs over y = 0 (the asset's base: a host's ground plane there would
++/// hide anything under it).
+ fn surface(x: f32, z: f32, seed: u32) -> f32 {
+     let p = |k: u32| noise::hash2(k as i32, 7, seed) * std::f32::consts::TAU;
+-    0.1 + 0.05 * (0.55 * z + 0.08 * x + p(1)).sin() + 0.025 * (1.3 * z - 0.5 * x + p(2)).sin() + 0.015 * (1.1 * x + 1.6 * z + p(3)).sin()
++    0.11 + 0.04 * (0.55 * z + 0.08 * x + p(1)).sin()
++        + 0.014 * (1.3 * z - 0.5 * x + p(2)).sin()
++        + 0.006 * (1.1 * x + 1.6 * z + p(3)).sin()
+ }
+ 
+-/// The water sheet over the plot (rows closer together at the front), kept
+-/// as heights so the foam can sit on the sheet exactly as it is drawn.
+-struct Sea {
+-    half: f32,
+-    nx: usize,
+-    rows: Vec<f32>,
+-    h: Vec<f32>,
++/// The surface's normal at (x, z).
++fn normal(x: f32, z: f32, seed: u32) -> [f32; 3] {
++    let p = |k: u32| noise::hash2(k as i32, 7, seed) * std::f32::consts::TAU;
++    let (a, b, c) = (
++        (0.55 * z + 0.08 * x + p(1)).cos(),
++        (1.3 * z - 0.5 * x + p(2)).cos(),
++        (1.1 * x + 1.6 * z + p(3)).cos(),
++    );
++    let dx = 0.04 * 0.08 * a - 0.014 * 0.5 * b + 0.006 * 1.1 * c;
++    let dz = 0.04 * 0.55 * a + 0.014 * 1.3 * b + 0.006 * 1.6 * c;
++    let l = (dx * dx + 1.0 + dz * dz).sqrt();
++    [-dx / l, 1.0 / l, -dz / l]
+ }
+ 
+-impl Sea {
+-    fn new(half: f32, density: f32, seed: u32) -> Self {
+-        let k = density.max(0.05).sqrt();
+-        let nx = ((96.0 * k).round() as usize).max(8);
+-        let mut rows = vec![0.0f32];
+-        let mut d = 0.0f32;
+-        while d < half * 2.0 {
+-            d = (d + (0.14 + 0.022 * d) / k).min(half * 2.0);
+-            rows.push(d);
+-        }
+-        let mut h = Vec::with_capacity(rows.len() * (nx + 1));
+-        for &d in &rows {
+-            for i in 0..=nx {
+-                h.push(surface(-half + 2.0 * half * i as f32 / nx as f32, half - d, seed));
+-            }
+-        }
+-        Self { half, nx, rows, h }
+-    }
+-
+-    /// The sheet's height at (x, z), on its own triangles.
+-    fn height(&self, x: f32, z: f32) -> f32 {
+-        let dx = 2.0 * self.half / self.nx as f32;
+-        let fx = ((x + self.half) / dx).clamp(0.0, self.nx as f32 - 1e-3);
+-        let i = (fx.floor() as usize).min(self.nx - 1);
+-        let d = (self.half - z).clamp(0.0, self.half * 2.0);
+-        let j = self.rows.partition_point(|&r| r <= d).clamp(1, self.rows.len() - 1) - 1;
+-        let u = fx - i as f32;
+-        let v = ((d - self.rows[j]) / (self.rows[j + 1] - self.rows[j]).max(1e-6)).clamp(0.0, 1.0);
+-        let row = self.nx + 1;
+-        let at = |jj: usize, ii: usize| self.h[jj * row + ii];
+-        let (h00, h10, h01, h11) = (at(j, i), at(j, i + 1), at(j + 1, i), at(j + 1, i + 1));
+-        if u >= v { h00 + (h10 - h00) * u + (h11 - h10) * v } else { h00 + (h01 - h00) * v + (h11 - h01) * u }
+-    }
+-
+-    fn mesh(&self) -> geo::Mesh {
+-        let mut b = geo::MeshBuilder::new();
+-        let row = self.nx + 1;
+-        for (j, &d) in self.rows.iter().enumerate() {
+-            for i in 0..row {
+-                let x = -self.half + 2.0 * self.half * i as f32 / self.nx as f32;
+-                b.vertex([x, self.h[j * row + i], self.half - d], [0.0, 1.0, 0.0]);
+-            }
++/// How far the water sheet lies under the true surface (m): its flat
++/// triangles cut under the crests and over the troughs, so it is drawn this
++/// much lower, more where its rows are wider apart.
++fn drop(d: f32) -> f32 {
++    0.006 + 0.0007 * d.max(0.0)
++}
++
++/// The water sheet over the plot (rows closer together at the front).
++fn sea(half: f32, density: f32, seed: u32) -> geo::Mesh {
++    let k = density.max(0.05).sqrt();
++    let nx = ((60.0 * k).round() as usize).max(8);
++    let mut rows = vec![0.0f32];
++    let mut d = 0.0f32;
++    while d < half * 2.0 {
++        d = (d + (0.16 + 0.028 * d) / k).min(half * 2.0);
++        rows.push(d);
++    }
++    let mut b = geo::MeshBuilder::new();
++    let row = nx + 1;
++    for &d in &rows {
++        for i in 0..row {
++            let x = -half + 2.0 * half * i as f32 / nx as f32;
++            let z = half - d;
++            b.vertex([x, surface(x, z, seed) - drop(d), z], normal(x, z, seed));
+         }
+-        let row = row as u32;
+-        for j in 0..self.rows.len() as u32 - 1 {
+-            for i in 0..self.nx as u32 {
+-                let a = j * row + i;
+-                // z falls with j, so (a, a+1, a+row+1) is counter-clockwise
+-                // from above: the sheet faces up. The same split as
+-                // `height`.
+-                b.tri(a, a + 1, a + row + 1);
+-                b.tri(a, a + row + 1, a + row);
+-            }
++    }
++    let row = row as u32;
++    for j in 0..rows.len() as u32 - 1 {
++        for i in 0..nx as u32 {
++            let a = j * row + i;
++            // z falls with j, so (a, a+1, a+row+1) is counter-clockwise from
++            // above: the sheet faces up.
++            b.tri(a, a + 1, a + row + 1);
++            b.tri(a, a + row + 1, a + row);
+         }
+-        let mut m = b.finish();
+-        geo::smooth_normals(&mut m);
+-        m
+     }
++    b.finish()
+ }
+ 
+-/// One band of the foam's grid: from `d0` back, `rows` rows of `cell` m.
+-struct Band {
+-    d0: f32,
+-    rows: u32,
+-    cell: f32,
+-}
+-
+-/// The bands: 3.5 cm cells at the front, each band's cells twice its front
+-/// neighbour's.
+-fn bands(half: f32, density: f32) -> Vec<Band> {
+-    let mut c = 0.035 / density.max(0.05).sqrt();
+-    let mut d0 = 0.0f32;
+-    let mut out = Vec::new();
+-    for t in [4.2f32, 10.5, 21.0, 35.0, f32::MAX] {
+-        let t = t.min(half * 2.0);
+-        if d0 >= half * 2.0 - 1e-3 {
+-            break;
+-        }
+-        let rows = ((t - d0) / c).round().max(1.0) as u32;
+-        out.push(Band { d0, rows, cell: c });
+-        d0 += rows as f32 * c;
+-        c *= 2.0;
++/// The fresh patch grid's rows (m back from the front), from `d0` to `d1`:
++/// about [`PATCH_PITCH`] screen pixels apart (`k`: the tier's detail), a
++/// little wider at the patch's back, where its holes are bigger, and much
++/// wider in front of the picture.
++fn rows(d0: f32, d1: f32, k: f32) -> Vec<f32> {
++    let mut out = vec![d0];
++    let mut d = d0;
++    while d < d1 - 1e-4 {
++        let pitch = if d < 1.4 {
++            24.0
++        } else {
++            PATCH_PITCH * (1.0 + 0.35 * smoothstep(3.5, 6.0, d))
++        };
++        d = (d + (pitch * px(d).1 / k).max(0.004)).min(d1);
++        out.push(d);
+     }
+     out
+ }
+ 
+-/// The foam's three shades by thickness: 0 thin edges and strands, 1 between,
+-/// 2 thick.
+-fn shade(t: f32) -> usize {
+-    if t < 0.35 {
+-        0
+-    } else if t < 0.7 {
+-        1
+-    } else {
+-        2
++/// A point of the foam's outline shared between grid triangles: a grid
++/// node, or where the outline (level [`OUTLINE`]) or a tone's level crosses
++/// the grid edge between two nodes (the lower first).
++#[derive(Clone, Copy, PartialEq, Eq, Hash)]
++enum Key {
++    Node(u32),
++    Cross(u32, u32, u8),
++}
++
++/// The outline's and the film-covered bubbles' level ids in a
++/// [`Key::Cross`].
++const OUTLINE: u8 = 99;
++const FILM: u8 = 98;
++
++/// A corner of a polygon being cut: where it is, the fields there (the
++/// outline, the film's outline, the thickness), which of its triangle's
++/// edges it lies on (bits), and its key when it is shared.
++#[derive(Clone, Copy)]
++struct Corner {
++    x: f32,
++    z: f32,
++    g: [f32; 3],
++    on: u8,
++    key: Option<Key>,
++}
++
++impl Corner {
++    fn node(nd: [f32; 5], on: u8, key: u32) -> Self {
++        Self {
++            x: nd[0],
++            z: nd[1],
++            g: [nd[2], nd[3], nd[4]],
++            on,
++            key: Some(Key::Node(key)),
++        }
+     }
+ }
+ 
+-/// How old the foam is about here, in about [-0.5, 0.5]: older foam is
+-/// thinner and greyer, in patches of a metre or two.
+-fn age(x: f32, z: f32, seed: u32) -> f32 {
+-    fbm(x * 0.55, z * 0.55, seed ^ 0x91, 3) + 0.5 * fbm(x * 2.1, z * 2.1, seed ^ 0x92, 2)
++/// The foam in its tones, one mesh each.
++struct Tones {
++    half: f32,
++    /// How far over the water the grid being cut lies: a + b * d (m).
++    lift: (f32, f32),
++    builders: Vec<geo::MeshBuilder>,
++    maps: Vec<HashMap<Key, u32>>,
++    // Every grid node so far: x, z, outline, film outline, thickness.
++    nodes: Vec<[f32; 5]>,
+ }
+ 
+-/// The foam of one band: marching squares on the field, raised over the
+-/// water, each triangle with its shade.
+-fn band_foam(f: &Field, sea: &Sea, band: &Band, last: bool) -> (geo::Mesh, Vec<usize>) {
+-    let c = band.cell;
+-    let d1 = band.d0 + band.rows as f32 * c;
+-    let xmax = (f.spread(d1) * 1.2 + 0.6).min(f.half);
+-    let m = (xmax / c).ceil() as i64;
+-    let nx = (2 * m + 1) as usize;
+-    let nz = band.rows as usize + 1;
+-    let pos = |i: usize, j: usize| -> (f32, f32) { ((i as i64 - m) as f32 * c, f.half - (band.d0 + j as f32 * c)) };
+-    // The field and the thickness ratio at every node.
+-    let mut phi = vec![0.0f32; nx * nz];
+-    let mut tt = vec![0.0f32; nx * nz];
+-    for j in 0..nz {
+-        for i in 0..nx {
+-            let (x, z) = pos(i, j);
+-            let v = f.at(x, z);
+-            phi[j * nx + i] = v;
+-            tt[j * nx + i] = (v / f.round(f.back(z))).clamp(0.0, 1.0);
+-        }
+-    }
+-    // The back row meets the next band's coarser grid: its in-between nodes
+-    // take their neighbours' mean, so the two outlines meet exactly.
+-    if !last {
+-        let j = nz - 1;
+-        for i in 1..nx - 1 {
+-            if (i as i64 - m) % 2 != 0 {
+-                phi[j * nx + i] = 0.5 * (phi[j * nx + i - 1] + phi[j * nx + i + 1]);
+-                tt[j * nx + i] = 0.5 * (tt[j * nx + i - 1] + tt[j * nx + i + 1]);
++impl Tones {
++    fn new(half: f32) -> Self {
++        Self {
++            half,
++            lift: (0.0, 0.0),
++            builders: (0..TONE_COUNT).map(|_| geo::MeshBuilder::new()).collect(),
++            maps: (0..TONE_COUNT).map(|_| HashMap::new()).collect(),
++            nodes: Vec::new(),
++        }
++    }
++
++    /// The tone a thickness falls in (`None`: under the first level).
++    fn tone_of(t: f32) -> Option<usize> {
++        LEVELS.iter().rposition(|&l| t >= l)
++    }
++
++    fn vertex(&mut self, tone: usize, c: &Corner, seed: u32) -> u32 {
++        if let Some(k) = c.key
++            && let Some(&v) = self.maps[tone].get(&k)
++        {
++            return v;
++        }
++        let (x, z) = (c.x, c.z);
++        let mut n = normal(x, z, seed);
++        if tone + 1 >= TONE_COUNT {
++            // The thick foam's bubbly surface: a slight jitter of the normal.
++            let (qx, qz) = ((x * 400.0).round() as i32, (z * 400.0).round() as i32);
++            let (a, b) = (
++                noise::hash2(qx, qz, seed ^ 0x99) - 0.5,
++                noise::hash2(qx, qz, seed ^ 0x9a) - 0.5,
++            );
++            let (nx, ny, nz) = (n[0] + 0.5 * a, n[1], n[2] + 0.5 * b);
++            let l = (nx * nx + ny * ny + nz * nz).sqrt();
++            n = [nx / l, ny / l, nz / l];
++        }
++        let lift = self.lift.0 + self.lift.1 * (self.half - z);
++        let v = self.builders[tone].vertex([x, surface(x, z, seed) + lift, z], n);
++        if let Some(k) = c.key {
++            self.maps[tone].insert(k, v);
++        }
++        v
++    }
++
++    /// Cut `poly` (in triangle `t`) to where field `k` (0 outline, 1 film,
++    /// 2 thickness) is at least `lvl` (`above`) or under it. A cut on one of
++    /// the triangle's edges is placed from the edge's own nodes, so the
++    /// triangle beside it cuts there too.
++    fn clip(
++        &self,
++        poly: &[Corner],
++        t: [u32; 3],
++        k: usize,
++        lvl: f32,
++        id: u8,
++        above: bool,
++    ) -> Vec<Corner> {
++        let g = |c: &Corner| c.g[k];
++        let keep = |c: &Corner| (g(c) >= lvl) == above;
++        let mut out = Vec::with_capacity(poly.len() + 2);
++        for i in 0..poly.len() {
++            let (p, q) = (&poly[i], &poly[(i + 1) % poly.len()]);
++            if keep(p) {
++                out.push(*p);
++            }
++            if keep(p) == keep(q) {
++                continue;
++            }
++            let common = p.on & q.on;
++            if common != 0 {
++                let e = common.trailing_zeros() as usize;
++                let (a, b) = (t[e].min(t[(e + 1) % 3]), t[e].max(t[(e + 1) % 3]));
++                let (na, nb) = (self.nodes[a as usize], self.nodes[b as usize]);
++                let f = ((lvl - na[2 + k]) / (nb[2 + k] - na[2 + k])).clamp(0.0, 1.0);
++                let m = |i: usize| na[i] + (nb[i] - na[i]) * f;
++                out.push(Corner {
++                    x: m(0),
++                    z: m(1),
++                    g: [m(2), m(3), m(4)],
++                    on: 1 << e,
++                    key: Some(Key::Cross(a, b, id)),
++                });
++            } else {
++                let f = ((lvl - g(p)) / (g(q) - g(p))).clamp(0.0, 1.0);
++                let m = |a: f32, b: f32| a + (b - a) * f;
++                out.push(Corner {
++                    x: m(p.x, q.x),
++                    z: m(p.z, q.z),
++                    g: [0, 1, 2].map(|i| m(p.g[i], q.g[i])),
++                    on: 0,
++                    key: None,
++                });
+             }
+         }
++        out
+     }
+-    let mut b = geo::MeshBuilder::new();
+-    let mut tvals: Vec<f32> = Vec::new();
+-    let mut corner = vec![u32::MAX; nx * nz];
+-    let mut hedge = vec![u32::MAX; nx * nz];
+-    let mut vedge = vec![u32::MAX; nx * nz];
+-    let height = |x: f32, z: f32, t: f32| -> f32 {
+-        let d = f.back(z);
+-        sea.height(x, z) + f.lift(d) + f.thick(d) * t * t * (3.0 - 2.0 * t)
+-    };
+-    let node = |b: &mut geo::MeshBuilder, tv: &mut Vec<f32>, corner: &mut [u32], i: usize, j: usize| -> u32 {
+-        let k = j * nx + i;
+-        if corner[k] == u32::MAX {
+-            let (x, z) = pos(i, j);
+-            let t = tt[k];
+-            corner[k] = b.vertex([x, height(x, z, t), z], [0.0, 1.0, 0.0]);
+-            tv.push(t);
+-        }
+-        corner[k]
+-    };
+-    // A crossing on the edge from node a to node b (index k in its table).
+-    let cross = |b: &mut geo::MeshBuilder, tv: &mut Vec<f32>, table: &mut [u32], k: usize, a: (usize, usize), bb: (usize, usize)| -> u32 {
+-        if table[k] == u32::MAX {
+-            let (pa, pb) = (phi[a.1 * nx + a.0], phi[bb.1 * nx + bb.0]);
+-            let s = (pa / (pa - pb)).clamp(0.0, 1.0);
+-            let ((xa, za), (xb, zb)) = (pos(a.0, a.1), pos(bb.0, bb.1));
+-            let (x, z) = (xa + (xb - xa) * s, za + (zb - za) * s);
+-            table[k] = b.vertex([x, height(x, z, 0.0), z], [0.0, 1.0, 0.0]);
+-            tv.push(0.0);
+-        }
+-        table[k]
+-    };
+-    let mut tris: Vec<[u32; 3]> = Vec::new();
+-    for j in 0..nz - 1 {
+-        for i in 0..nx - 1 {
+-            let cs = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+-            let v = cs.map(|(a, bj)| phi[bj * nx + a]);
+-            let inside = v.map(|x| x > 0.0);
+-            if !inside.iter().any(|&x| x) {
++
++    fn emit(&mut self, tone: usize, poly: &[Corner], seed: u32) {
++        if poly.len() < 3 {
++            return;
++        }
++        let vs: Vec<u32> = poly.iter().map(|c| self.vertex(tone, c, seed)).collect();
++        for w in 1..vs.len() - 1 {
++            self.builders[tone].tri(vs[0], vs[w], vs[w + 1]);
++        }
++    }
++
++    /// One grid triangle (counter-clockwise from above): cut to the
++    /// outline; the film-covered bubbles in it are the thinnest tone, the
++    /// rest is cut into tones by its thickness.
++    fn tri(&mut self, t: [u32; 3], seed: u32) {
++        let nd = t.map(|k| self.nodes[k as usize]);
++        if nd.iter().all(|n| n[2] < 0.0) || nd.iter().all(|n| n[4] < LEVELS[0]) {
++            return;
++        }
++        let tri: Vec<Corner> = (0..3)
++            .map(|k| Corner::node(nd[k], (1 << k) | (1 << ((k + 2) % 3)), t[k]))
++            .collect();
++        let foam = self.clip(&tri, t, 0, 0.0, OUTLINE, true);
++        if foam.len() < 3 {
++            return;
++        }
++        let rest = if foam.iter().any(|c| c.g[1] < 0.0) {
++            let film = self.clip(&foam, t, 1, 0.0, FILM, false);
++            self.emit(0, &film, seed);
++            self.clip(&foam, t, 1, 0.0, FILM, true)
++        } else {
++            foam
++        };
++        if rest.len() < 3 {
++            return;
++        }
++        let (lo, hi) = rest.iter().fold((f32::MAX, f32::MIN), |(a, b), c| {
++            (a.min(c.g[2]), b.max(c.g[2]))
++        });
++        for (tone, &a) in LEVELS.iter().enumerate() {
++            let (a, b) = (
++                a,
++                LEVELS.get(tone + 1).copied().unwrap_or(f32::MAX),
++            );
++            if hi < a || lo >= b {
+                 continue;
+             }
+-            // Edge k runs from corner k to corner k+1.
+-            let mut edge = |b: &mut geo::MeshBuilder, tv: &mut Vec<f32>, k: usize| -> u32 {
+-                match k {
+-                    0 => cross(b, tv, &mut hedge, j * nx + i, cs[0], cs[1]),
+-                    1 => cross(b, tv, &mut vedge, j * nx + i + 1, cs[1], cs[2]),
+-                    2 => cross(b, tv, &mut hedge, (j + 1) * nx + i, cs[3], cs[2]),
+-                    _ => cross(b, tv, &mut vedge, j * nx + i, cs[0], cs[3]),
+-                }
++            let mut poly = if lo >= a {
++                rest.clone()
++            } else {
++                self.clip(&rest, t, 2, a, tone as u8, true)
+             };
+-            let saddle = inside[0] == inside[2] && inside[1] == inside[3] && inside[0] != inside[1];
+-            if saddle && v.iter().sum::<f32>() <= 0.0 {
+-                // Two separate corners of foam.
+-                for (k, (&on, &(ci, cj))) in inside.iter().zip(&cs).enumerate() {
+-                    if on {
+-                        let p = edge(&mut b, &mut tvals, (k + 3) % 4);
+-                        let q = node(&mut b, &mut tvals, &mut corner, ci, cj);
+-                        let r = edge(&mut b, &mut tvals, k);
+-                        tris.push([p, q, r]);
+-                    }
+-                }
+-                continue;
++            if hi >= b {
++                poly = self.clip(&poly, t, 2, b, tone as u8 + 1, false);
++            }
++            self.emit(tone, &poly, seed);
++        }
++    }
++
++    /// A grid of `ds` rows, `n` columns across the fan, cut along the fields
++    /// of `at` ([`Field::at`] or [`Field::band`]), `lift` over the water. A
++    /// run of cells wholly inside the foam and one tone is drawn as one quad
++    /// (two triangles, at most [`RUN`] cells long, so its edges stay on the
++    /// surface); every other cell is cut.
++    fn grid(
++        &mut self,
++        f: &Field,
++        ds: &[f32],
++        n: usize,
++        at: &dyn Fn(f32, f32) -> [f32; 3],
++        lift: (f32, f32),
++    ) {
++        self.lift = lift;
++        let first = self.nodes.len() as u32;
++        for &d in ds {
++            let w = f.spread(d);
++            let z = f.half - d;
++            for i in 0..=n {
++                let x = (i as f32 / n as f32 * 2.0 - 1.0) * w;
++                let [o, film, t] = at(x, z);
++                self.nodes.push([x, z, o, film, t]);
++            }
++        }
++        let row = n as u32 + 1;
++        let tone = |me: &Self, k: u32| {
++            let nd = me.nodes[k as usize];
++            match (nd[2] >= 0.0, nd[3] < 0.0) {
++                (false, _) => None,
++                (true, true) => Some(TONE_COUNT),
++                (true, false) => Self::tone_of(nd[4]),
+             }
+-            let mut poly: Vec<u32> = Vec::with_capacity(6);
+-            for (k, (&on, &(ci, cj))) in inside.iter().zip(&cs).enumerate() {
+-                if on {
+-                    poly.push(node(&mut b, &mut tvals, &mut corner, ci, cj));
++        };
++        let solid = |me: &Self, a: u32| {
++            let t = tone(me, a);
++            if t.is_some()
++                && tone(me, a + 1) == t
++                && tone(me, a + row) == t
++                && tone(me, a + row + 1) == t
++            {
++                t
++            } else {
++                None
++            }
++        };
++        for j in 0..ds.len() as u32 - 1 {
++            let mut i = 0u32;
++            while i < n as u32 {
++                let a = first + j * row + i;
++                if let Some(t) = solid(self, a) {
++                    // A whole cell of film is drawn in the thinnest tone.
++                    let (t, key) = (t, t);
++                    let t = if t == TONE_COUNT { 0 } else { t };
++                    let mut len = 1u32;
++                    while len < RUN && i + len < n as u32 && solid(self, a + len) == Some(key) {
++                        len += 1;
++                    }
++                    // z falls with j: (a, b, c) is counter-clockwise from above.
++                    let quad = [a, a + len, a + len + row, a + row];
++                    let vs = quad.map(|k| {
++                        let nd = self.nodes[k as usize];
++                        self.vertex(t, &Corner::node(nd, 0, k), f.seed)
++                    });
++                    self.builders[t].tri(vs[0], vs[1], vs[2]);
++                    self.builders[t].tri(vs[0], vs[2], vs[3]);
++                    i += len;
++                    continue;
+                 }
+-                if on != inside[(k + 1) % 4] {
+-                    poly.push(edge(&mut b, &mut tvals, k));
++                let (b, c, e) = (a + 1, a + row + 1, a + row);
++                // The diagonal alternates so the outlines have no grain.
++                if (i + j).is_multiple_of(2) {
++                    self.tri([a, b, c], f.seed);
++                    self.tri([a, c, e], f.seed);
++                } else {
++                    self.tri([a, b, e], f.seed);
++                    self.tri([b, c, e], f.seed);
+                 }
++                i += 1;
+             }
+-            if let Some((&first, rest)) = poly.split_first() {
+-                for w in rest.windows(2) {
+-                    tris.push([first, w[0], w[1]]);
++        }
++    }
++
++    /// One ribbon of foam in `tone` from `a` to `b` (x, z), `w` screen
++    /// pixels wide, lifted `lift` m over the water, its ends stretched by
++    /// half its width so a line of them has no gaps at its bends.
++    fn ribbon(&mut self, tone: usize, a: [f32; 2], b: [f32; 2], w: f32, lift: f32, seed: u32) {
++        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
++        let l = (dx * dx + dz * dz).sqrt();
++        if l < 1e-5 {
++            return;
++        }
++        let (tx, tz) = (dx / l, dz / l);
++        let z = 0.5 * (a[1] + b[1]);
++        let (px, pz) = px(self.half - z);
++        // Metres per pixel across the ribbon and along it.
++        let across = 1.0 / ((tz / px).powi(2) + (tx / pz).powi(2)).sqrt();
++        let along = 1.0 / ((tx / px).powi(2) + (tz / pz).powi(2)).sqrt();
++        let (hw, ext) = (0.5 * w * across, 0.5 * w * along);
++        let (nx, nz) = (-tz * hw, tx * hw);
++        let ends = [
++            [a[0] - tx * ext, a[1] - tz * ext],
++            [b[0] + tx * ext, b[1] + tz * ext],
++        ];
++        let c = [
++            [ends[0][0] + nx, ends[0][1] + nz],
++            [ends[1][0] + nx, ends[1][1] + nz],
++            [ends[1][0] - nx, ends[1][1] - nz],
++            [ends[0][0] - nx, ends[0][1] - nz],
++        ];
++        let bld = &mut self.builders[tone];
++        let vs = c.map(|p| {
++            bld.vertex(
++                [p[0], surface(p[0], p[1], seed) + lift, p[1]],
++                normal(p[0], p[1], seed),
++            )
++        });
++        // Counter-clockwise from above: the cross product's y,
++        // (e.z g.x - e.x g.z), positive.
++        let (e, g) = (
++            [c[1][0] - c[0][0], c[1][1] - c[0][1]],
++            [c[2][0] - c[0][0], c[2][1] - c[0][1]],
++        );
++        if e[1] * g[0] - e[0] * g[1] > 0.0 {
++            bld.tri(vs[0], vs[1], vs[2]);
++            bld.tri(vs[0], vs[2], vs[3]);
++        } else {
++            bld.tri(vs[0], vs[2], vs[1]);
++            bld.tri(vs[0], vs[3], vs[2]);
++        }
++    }
++}
++
++/// The longest run of whole cells drawn as one quad.
++const RUN: u32 = 8;
++/// Where the lace bands start and end (m back from the front).
++const BAND_START: f32 = 3.2;
++const BAND_END: f32 = 24.0;
++/// The fresh patch grid's columns across the fan (at High)...
++const PATCH_COLUMNS: f32 = 300.0;
++/// ...and its rows' spacing on screen (pixels, at High).
++const PATCH_PITCH: f32 = 7.0;
++
++/// The lace and the streaks behind the fresh patch, as ribbons along the
++/// zero lines of two warped noises: long, sinuous crest lines (stretched
++/// across the view, bent by the warp) and a finer net of lace hugging them.
++/// A crest line swells into a bright clump here and there and breaks off
++/// in gaps, more and more further back, until only faint, broken hairlines
++/// are left; widths are in screen pixels of the laid-out view, so a strand
++/// is as thin seen across as seen along.
++fn strands(f: &Field, k: f32, tones: &mut Tones) {
++    let d0 = 2.4;
++    if f.lace <= 0.0 || d0 + 1.0 >= f.reach {
++        return;
++    }
++    // The grid the lines are traced on: about four pixels a row.
++    let n = ((200.0 * k).round() as usize).max(16);
++    let mut ds = vec![d0];
++    let mut d = d0;
++    while d < f.reach {
++        d = (d + (4.0 * px(d).1 / k).max(0.01)).min(f.reach);
++        ds.push(d);
++    }
++    let row = n + 1;
++    let mut at: Vec<[f32; 4]> = Vec::with_capacity(ds.len() * row);
++    for &d in &ds {
++        let w = f.spread(d);
++        let z = f.half - d;
++        for i in 0..=n {
++            let x = (i as f32 / n as f32 * 2.0 - 1.0) * w;
++            let (wx, wz) = f.warp(x, z);
++            at.push([x, z, f.crest(wx, wz), f.lace_net(wx, wz)]);
++        }
++    }
++    for j in 0..ds.len() - 1 {
++        for i in 0..n {
++            let cs = [
++                j * row + i,
++                j * row + i + 1,
++                (j + 1) * row + i + 1,
++                (j + 1) * row + i,
++            ]
++            .map(|q| at[q]);
++            // The crest line, two side strands braided along it, the lace.
++            for (which, lvl, kind) in [
++                (2usize, 0.0, Kind::Crest),
++                (2, -0.045, Kind::Side),
++                (2, 0.045, Kind::Side),
++                (3, 0.0, Kind::Lace),
++            ] {
++                for (a, b) in zero_lines(&cs, which, lvl) {
++                    strand(f, tones, a, b, kind);
+                 }
+             }
+         }
+     }
+-    let mut mesh = b.finish();
+-    let mut shades = Vec::with_capacity(tris.len());
+-    for t in tris {
+-        let p = t.map(|k| mesh.vertices[k as usize]);
+-        let (e, g) = ([p[1][0] - p[0][0], p[1][2] - p[0][2]], [p[2][0] - p[0][0], p[2][2] - p[0][2]]);
+-        // Upward: the cross product's y, (e.z g.x - e.x g.z), positive.
+-        let up = e[1] * g[0] - e[0] * g[1];
+-        if up.abs() < 1e-10 {
+-            continue;
+-        }
+-        let t = if up > 0.0 { t } else { [t[0], t[2], t[1]] };
+-        mesh.indices.extend_from_slice(&t);
+-        let m = (tvals[t[0] as usize] + tvals[t[1] as usize] + tvals[t[2] as usize]) / 3.0;
+-        let (cx, cz) = ((p[0][0] + p[1][0] + p[2][0]) / 3.0, (p[0][2] + p[1][2] + p[2][2]) / 3.0);
+-        shades.push(shade(m - 0.35 * age(cx, cz, f.seed)));
+-    }
+-    geo::smooth_normals(&mut mesh);
+-    (mesh, shades)
+ }
+ 
+-/// The triangles of `m` whose shade is `which`, as a mesh of their own.
+-fn pick(m: &geo::Mesh, shades: &[usize], which: usize) -> geo::Mesh {
+-    let mut map = vec![u32::MAX; m.vertices.len()];
+-    let mut out = geo::Mesh::default();
+-    for (t, &s) in m.indices.as_chunks::<3>().0.iter().zip(shades) {
+-        if s != which {
+-            continue;
+-        }
+-        for &k in t {
+-            let k = k as usize;
+-            if map[k] == u32::MAX {
+-                map[k] = out.vertices.len() as u32;
+-                out.vertices.push(m.vertices[k]);
+-            }
+-            out.indices.push(map[k]);
++/// Which line a strand is part of.
++#[derive(Clone, Copy, PartialEq)]
++enum Kind {
++    Crest,
++    Side,
++    Lace,
++}
++
++/// Where a field's line at `lvl` crosses one grid cell (its corners `cs`,
++/// the field in slot `which`): marching squares, one or two segments.
++fn zero_lines(cs: &[[f32; 4]; 4], which: usize, lvl: f32) -> Vec<([f32; 2], [f32; 2])> {
++    let v = cs.map(|c| c[which] - lvl);
++    let on = v.map(|x| x > 0.0);
++    let mut cross: Vec<[f32; 2]> = Vec::with_capacity(4);
++    for e in 0..4 {
++        let (p, q) = (e, (e + 1) % 4);
++        if on[p] != on[q] {
++            let t = v[p] / (v[p] - v[q]);
++            cross.push([
++                cs[p][0] + (cs[q][0] - cs[p][0]) * t,
++                cs[p][1] + (cs[q][1] - cs[p][1]) * t,
++            ]);
+         }
+     }
+-    out
++    match cross.len() {
++        2 => vec![(cross[0], cross[1])],
++        4 => vec![(cross[0], cross[1]), (cross[2], cross[3])],
++        _ => Vec::new(),
++    }
++}
++
++/// One piece of a crest line or of the lace, from `a` to `b`.
++fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
++    let s = f.seed;
++    let (x, z) = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]));
++    let d = f.back(z);
++    if x.abs() > 0.97 * f.spread(d) {
++        return;
++    }
++    let (wx, wz) = f.warp(x, z);
++    let grow = smoothstep(2.8, 4.4, d);
++    let fade = 1.0 - smoothstep(f.reach - 14.0, f.reach, d);
++    let (w, dens) = if kind == Kind::Lace {
++        // The lace only close to a crest line.
++        let near = 1.0 - smoothstep(0.1, 0.3, f.crest(wx, wz).abs());
++        let gap = (0.16 - 0.005 * d) - fbm(wx * 0.4, wz * 0.75, s ^ 0x53, 2);
++        let on = smoothstep(0.0, 0.1, gap);
++        let w = (1.6 + 2.4 * fbm(wx * 0.6, wz * 1.0, s ^ 0x52, 2).max(0.0))
++            * near
++            * on
++            * (1.0 - smoothstep(14.0, 28.0, d));
++        (w, (0.5 - 0.15 * smoothstep(6.0, 20.0, d)) * fade)
++    } else {
++        let clump = smoothstep(0.05, 0.45, fbm(wx * 0.35, wz * 0.7, s ^ 0x44, 3))
++            * (1.0 - smoothstep(12.0, 30.0, d));
++        let side = kind == Kind::Side;
++        let gap = f.crest_gap(wx, wz, d)
++            - if side {
++                0.12 + 0.25 * fbm(wx * 0.3, wz * 0.6, s ^ 0x45, 2)
++            } else {
++                0.0
++            };
++        let on = smoothstep(0.0, 0.12, gap);
++        let w = (2.6 + 5.0 * clump)
++            * (1.0 - 0.4 * smoothstep(16.0, 45.0, d))
++            * on
++            * if side { 0.55 } else { 1.0 };
++        (
++            w,
++            (0.6 + 0.4 * clump)
++                * (1.0 - 0.45 * smoothstep(8.0, 40.0, d))
++                * fade
++                * (0.6 + 0.4 * on)
++                * if side { 0.8 } else { 1.0 },
++        )
++    };
++    let w = w * grow * f.lace;
++    if w < 0.8 {
++        return;
++    }
++    let lift = 0.0015 + 0.00025 * d;
++    if w > 3.5 && dens >= LEVELS[2] {
++        // A wide clump: a greyer, frayed film with a whiter core.
++        if let Some(t) = Tones::tone_of(dens * 0.5) {
++            tones.ribbon(t, a, b, w, lift, s);
++        }
++        if let Some(t) = Tones::tone_of(dens) {
++            tones.ribbon(t, a, b, w * 0.55, lift + 0.0008 + 0.0001 * d, s);
++        }
++    } else if let Some(t) = Tones::tone_of(dens * 0.85) {
++        tones.ribbon(t, a, b, w, lift, s);
++    }
+ }
+ 
+ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
++    [
++        a[0] + (b[0] - a[0]) * t,
++        a[1] + (b[1] - a[1]) * t,
++        a[2] + (b[2] - a[2]) * t,
++    ]
+ }
+ 
+-/// The asset: the water sheet and the foam on it in three shades.
++/// The asset: the water sheet and the foam on it in its tones.
+ pub fn make(v: &Values, seed: u32) -> Output {
+     let f = Field::new(v, seed);
+-    let density = v.density();
++    let k = v.density().max(0.05).sqrt();
+     let (foam, water) = (v.color("color"), v.color("water"));
+-    let sea = Sea::new(f.half, density, seed);
+-    let mut shaded = [geo::Mesh::default(), geo::Mesh::default(), geo::Mesh::default()];
+-    let bands = bands(f.half, density);
+-    for (k, band) in bands.iter().enumerate() {
+-        let (m, shades) = band_foam(&f, &sea, band, k + 1 == bands.len());
+-        for (s, dst) in shaded.iter_mut().enumerate() {
+-            geo::merge(dst, &pick(&m, &shades, s));
+-        }
+-    }
+-    let mut parts = vec![Part::new(sea.mesh(), water).material("glass")];
+-    let colours = [mix(water, foam, 0.34), mix(water, foam, 0.64), foam];
+-    for (m, c) in shaded.into_iter().zip(colours) {
++    let mut tones = Tones::new(f.half);
++    let mut holes = geo::MeshBuilder::new();
++    if f.fresh > 0.0 {
++        let end = (3.4 * 1.6 * f.fresh + 1.0).min(f.reach);
++        tones.grid(
++            &f,
++            &rows(1.1, end, k),
++            ((PATCH_COLUMNS * k).round() as usize).max(16),
++            &|x, z| f.at(x, z),
++            (0.0, 0.0),
++        );
++        for b in [&f.medium, &f.small] {
++            b.discs(
++                &f,
++                &|x, z| f.at(x, z)[0],
++                true,
++                &mut holes,
++                &mut tones.builders[0],
++            );
++        }
++    }
++    if f.lace > 0.0 && BAND_START < f.reach {
++        // The lace bands: rows about 3.5 pixels apart, just over the patch
++        // where they cross it.
++        let mut ds = vec![BAND_START];
++        while let Some(&d) = ds.last().filter(|&&d| d < BAND_END.min(f.reach)) {
++            ds.push((d + (3.5 * px(d).1 / k).max(0.005)).min(BAND_END.min(f.reach)));
++        }
++        tones.grid(
++            &f,
++            &ds,
++            ((200.0 * k).round() as usize).max(16),
++            &|x, z| f.band(x, z),
++            (0.0003, 0.0001),
++        );
++        f.lace_holes.discs(
++            &f,
++            &|x, z| f.band(x, z)[0],
++            false,
++            &mut holes,
++            &mut tones.builders[0],
++        );
++    }
++    strands(&f, k, &mut tones);
++    let mut sheet = sea(f.half, v.density(), seed);
++    geo::merge(&mut sheet, &holes.finish());
++    let mut parts = vec![Part::new(sheet, water).material("glass")];
++    for (tone, b) in tones.builders.into_iter().enumerate() {
++        let m = b.finish();
+         if !m.indices.is_empty() {
+-            parts.push(Part::new(m, c).material("stone"));
++            parts.push(Part::new(m, mix(water, foam, TONES[tone])).material(MATERIALS[tone]));
+         }
+     }
+     Output::Parts(parts)
+@@ -510,48 +1155,84 @@ mod tests {
+     }
+ 
+     /// Within the 100,000-triangle budget at High, lighter at Low, the same
+-    /// every run, the water and the three shades of foam all there.
++    /// every run, the water and every tone of foam there.
+     #[test]
+     fn foam_builds_light_and_repeatable() {
+         let high = make(&values().with_density(1.0), 3);
+-        let low = make(&values().with_density(evani_procedural::detail::Density::for_tier("low")), 3);
++        let low = make(
++            &values().with_density(evani_procedural::detail::Density::for_tier("low")),
++            3,
++        );
+         let (h, l) = (tris(&high), tris(&low));
+-        let Output::Parts(parts) = &high else { panic!("parts") };
++        let Output::Parts(parts) = &high else {
++            panic!("parts")
++        };
+         let each: Vec<usize> = parts.iter().map(|p| p.mesh.indices.len() / 3).collect();
+         println!("wave foam: {h} triangles at High, {l} at Low; per part {each:?}");
+-        assert_eq!(parts.len(), 4, "the water and three shades of foam");
++        assert_eq!(
++            parts.len(),
++            1 + TONE_COUNT,
++            "the water and the tones of foam"
++        );
+         assert!(high.is_valid());
+         assert!(h < 100_000, "{h} triangles at High");
+         assert!(l < h, "{l} at Low, {h} at High");
+         assert_eq!(h, tris(&make(&values().with_density(1.0), 3)));
+     }
+ 
+-    /// Most foam at the front (the fresh patch), less in the lace, little in
+-    /// the streaks; none past the reach.
++    /// The foam is a film: no part of it stands more than a few millimetres
++    /// to a few centimetres (far back) off the water's surface.
++    #[test]
++    fn foam_lies_in_the_surface() {
++        let Output::Parts(parts) = make(&values().with_density(0.5), 5) else {
++            panic!("parts")
++        };
++        for p in &parts[1..] {
++            for v in &p.mesh.vertices {
++                let lift = v[1] - surface(v[0], v[2], 5);
++                assert!((-1e-4..0.02).contains(&lift), "{v:?}: {lift}");
++            }
++        }
++    }
++
++    /// Most foam at the front (the fresh patch), much less in the lace and
++    /// the streaks (on the ground: far back a hairline is wide there, as it
++    /// is a pixel or two high on screen); none past the reach.
+     #[test]
+     fn foam_thins_with_distance() {
+-        let v = values();
+-        let f = Field::new(&v, 3);
++        let o = make(&values().with_density(1.0), 3);
++        let Output::Parts(parts) = &o else {
++            panic!("parts")
++        };
++        let half = SIZE * 0.5;
++        // The share of the fan's area covered by foam between d0 and d1 back.
+         let share = |d0: f32, d1: f32| {
+-            let mut n = 0;
+-            let mut on = 0;
+-            for j in 0..60 {
+-                for i in 0..200 {
+-                    let d = d0 + (d1 - d0) * (j as f32 + 0.5) / 60.0;
+-                    let x = (i as f32 / 199.0 - 0.5) * 2.0 * (0.5 * (2.6 + 0.62 * d)).min(f.half - 1.0);
+-                    n += 1;
+-                    if f.at(x, f.half - d) > 0.0 {
+-                        on += 1;
++            let mut area = 0.0f32;
++            for p in &parts[1..] {
++                for t in p.mesh.indices.chunks(3) {
++                    let v = [0, 1, 2].map(|k| p.mesh.vertices[t[k] as usize]);
++                    let d = half - (v[0][2] + v[1][2] + v[2][2]) / 3.0;
++                    if d >= d0 && d < d1 {
++                        area += 0.5
++                            * ((v[1][0] - v[0][0]) * (v[2][2] - v[0][2])
++                                - (v[2][0] - v[0][0]) * (v[1][2] - v[0][2]))
++                                .abs();
+                     }
+                 }
+             }
+-            on as f32 / n as f32
++            let fan = (d1 - d0) * 2.0 * (0.65 + 0.62 * 0.5 * (d0 + d1)).min(half);
++            area / fan
+         };
+-        let (fresh, lace, far, gone) = (share(1.0, 3.0), share(6.0, 14.0), share(25.0, 45.0), share(50.5, 58.0));
++        let (fresh, lace, far, gone) = (
++            share(1.6, 3.0),
++            share(6.0, 14.0),
++            share(25.0, 45.0),
++            share(50.5, 58.0),
++        );
+         println!("foam share: fresh {fresh}, lace {lace}, far {far}, past the reach {gone}");
+-        assert!(fresh > 0.45, "fresh {fresh}");
+-        assert!(lace < fresh * 0.6 && lace > 0.03, "lace {lace}");
+-        assert!(far < lace && far > 0.003, "far {far}");
++        assert!(fresh > 0.4, "fresh {fresh}");
++        assert!(lace < fresh * 0.5 && lace > 0.005, "lace {lace}");
++        assert!(far < fresh * 0.5 && far > 0.001, "far {far}");
+         assert!(gone == 0.0, "past the reach {gone}");
+     }
+ }
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/foam.rs b/examples/proc-field/kits/evani-kit-proc-field/src/foam.rs
+index 3c72021b8ba2a604ddc23ccd8ae3a54b8ff82867..843738313c4e5a0f5780122c3c939e2e07c5234f 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/foam.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/foam.rs
+@@ -10,7 +10,7 @@
+ //! the floor pass off: the asset's own water is the whole ground.
+ //!
+ //! `kit.proc_field.foam_view`: 0 the reference's view, 1 looking down into
+-//! the fresh foam (its bubbles and holes), 2 low along the water over the
++//! the fresh foam about 2 m out (its bubbles and holes), 2 low along the water over the
+ //! lace and the streaks. The light knobs (`foam_exposure`, `foam_sun`,
+ //! `foam_sky`, `foam_ibl`, `foam_mirror`, `foam_haze`) let a shot try a
+ //! light without a rebuild.
+@@ -64,9 +64,9 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+         exposure: knob(kit, "kit.proc_field.foam_exposure", 0.9, 0.05, 4.0, "The picture's exposure")?,
+         sun: knob(kit, "kit.proc_field.foam_sun", 1.1, 0.0, 10.0, "The dim, high sun's strength behind the cloud")?,
+         sky: knob(kit, "kit.proc_field.foam_sky", 0.62, 0.0, 3.0, "The overcast sky's brightness (its light on everything)")?,
+-        ibl: knob(kit, "kit.proc_field.foam_ibl", 0.6, 0.0, 3.0, "The sky light's strength through the image-based light")?,
+-        mirror: knob(kit, "kit.proc_field.foam_mirror", 0.1, 0.0, 2.0, "How much the water mirrors the grey sky")?,
+-        haze: knob(kit, "kit.proc_field.foam_haze", 160.0, 20.0, 2000.0, "Where the sea air's haze is full (m)")?,
++        ibl: knob(kit, "kit.proc_field.foam_ibl", 0.15, 0.0, 3.0, "The sky light's strength through the image-based light")?,
++        mirror: knob(kit, "kit.proc_field.foam_mirror", 0.03, 0.0, 2.0, "How much the water mirrors the grey sky")?,
++        haze: knob(kit, "kit.proc_field.foam_haze", 1200.0, 20.0, 2000.0, "Where the sea air's haze is full (m)")?,
+         set_for: f32::NAN,
+     };
+     kit.resource(foam);
+@@ -117,7 +117,7 @@ pub fn draw(world: &mut World) {
+     };
+     let [view, eye, pitch, hfov, exposure, sun, sky, ibl, mirror, haze] = k;
+     let cam = match view as u32 {
+-        1 => look([0.35, 1.05, FRONT + 0.2], 52.0, 4.0, 50.0),
++        1 => look([0.3, 1.0, FRONT - 1.4], 55.0, 4.0, 50.0),
+         2 => look([1.5, 0.55, FRONT - 4.0], 5.0, -6.0, 60.0),
+         _ => look([0.0, eye, FRONT + STAND], pitch, 0.0, hfov),
+     };

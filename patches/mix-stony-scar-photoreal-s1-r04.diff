@@ -1,0 +1,586 @@
+diff --git a/crates/evani-procedural-lib/src/stony_scar.rs b/crates/evani-procedural-lib/src/stony_scar.rs
+index 5ffb07e3110a0c4f8a6a68f210c81cee2b0a357a..47402de1558a4fabd06aefaab9e896a1d9e49773 100644
+--- a/crates/evani-procedural-lib/src/stony_scar.rs
++++ b/crates/evani-procedural-lib/src/stony_scar.rs
+@@ -51,6 +51,20 @@
+ //! moss (the tree links this mix to its two parts only, loam and medium
+ //! rocks; adding a part is the owner's change to the tree).
+ //!
++//! Round 4 (review of round 3, 65.5/100, and the owner on round 2: "looks
++//! more like sand than dry dirt"): the soil a darker, less pink dry dirt
++//! (coarser crumb, its pale grains drawn to its earth, darker damp and pale
++//! dusty patches over the whole bank rather than a pale track, crumbs and
++//! clods of soil lying on it as real geometry, a cracked crust on the
++//! dustiest patches); the cut sides a crumbly dark loam with grey stones in
++//! it; the rocks shaded crisp along their fracture edges (each face flat
++//! where two meet at a sharp angle), a coarser grain, fewer flakes (round
++//! 3's dark dashes), a yellow-grey lichen and no cool tint; the rib's plates
++//! sunk deeper with soil banked up round them on a higher bedrock hump; two
++//! large rocks half buried at the worn track's edges half way down. Dry
++//! loam's clods against sand's loose single grains: soil-texture field
++//! guides (see the round's references).
++//!
+ //! [`photoreal::lay`] is the mesh (what `commons stats` counts for
+ //! `mix-stony-scar` with no style named, as for every photoreal item); the
+ //! proc-field kit's `scar` scene draws it on the grey studio set.
+@@ -122,8 +136,14 @@ pub mod photoreal {
+     /// rock out of a bank, more fractured than its studio group. Round 3
+     /// (review: "painted dark dash cracks"): fewer, shallower flakes (their
+     /// thin stepped faces drew dark dashes), the faces a little rougher.
++    /// Round 4 (review: "a few still carry painted dark dash cracks"): fewer
++    /// flakes still.
+     pub const ROUGH: f32 = 0.9;
+-    pub const WEAR: f32 = 1.1;
++    pub const WEAR: f32 = 0.75;
++    /// The sharpest angle (degrees) at which two faces of a rock are still
++    /// shaded as one smooth surface: sharper edges (the fracture planes'
++    /// arrises) stay crisp. Round 4 (review: "smooth rounded facets").
++    pub const CREASE: f32 = 28.0;
+     /// The kinds' lengths in the generator's group at its typical size (its
+     /// `GROUP` table), so a rock comes out at the length asked for.
+     const GROUP_LEN: [f32; 5] = [0.8, 0.62, 0.68, 0.65, 0.71];
+@@ -131,13 +151,18 @@ pub mod photoreal {
+     /// the per-rock variation. Round 3 (review: "dark olive-khaki and alike
+     /// from stone to stone", lit L 104 against the reference's 127, red over
+     /// blue 17 against 25): lighter and warmer, a neutral grey-brown.
+-    pub const STONE: [u8; 3] = [86, 76, 64];
++    /// Round 4 (measured red over blue 30-39 against the reference's
++    /// 18-28: olive): greyer.
++    pub const STONE: [u8; 3] = [78, 73, 66];
+     /// The stone's weathering (sRGB): brown iron and soil stains (the paint's
+     /// colour B, its dark cloud) and pale grey-green crusts of lichen (colour
+     /// C, its pale cloud), in place of the generator's dark and pale mineral
+-    /// grains (round 2's "uniform white salt-and-pepper").
+-    pub const STAIN: [u8; 3] = [98, 78, 56];
+-    pub const LICHEN: [u8; 3] = [130, 128, 112];
++    /// grains (round 2's "uniform white salt-and-pepper"). Round 4 (review:
++    /// "a cold teal tint on a few rocks"; "lichen yellow-grey and pale"):
++    /// the stains a darker grey-brown (also the dark grains), the lichen a
++    /// warmer yellow-grey.
++    pub const STAIN: [u8; 3] = [72, 65, 58];
++    pub const LICHEN: [u8; 3] = [140, 136, 122];
+     /// The bank's own noise seed.
+     pub const SEED: u32 = 0x5c47_0147;
+ 
+@@ -274,11 +299,13 @@ pub mod photoreal {
+     }
+ 
+     /// The bedrock under the rib lifting the soil (m): a low ridge along it,
+-    /// highest at the crest, dying out down the bank.
++    /// highest at the crest, dying out down the bank. Round 4 (review: "the
++    /// crest cluster still sits on top like a loose pile"): higher and a
++    /// little broader, so the crest's plates rise out of a bedrock hump.
+     fn mound(x: f32, z: f32, lay: &Lay) -> f32 {
+         let (d, s) = rib_near(x, z, lay);
+-        let h = 0.11 * (1.0 - 0.7 * s) * (1.0 - smoothstep(0.85, 1.0, s));
+-        h * (-(d / 0.3).powi(2)).exp()
++        let h = 0.16 * (1.0 - 0.7 * s) * (1.0 - smoothstep(0.85, 1.0, s));
++        h * (-(d / 0.34).powi(2)).exp()
+     }
+ 
+     /// The fall line (plan x, z: straight down the bank at its middle) and
+@@ -339,7 +366,9 @@ pub mod photoreal {
+         let mut floor = 0.0_f32;
+         // (offset in gaps, share of the depth, half width m, how far up it
+         // starts)
+-        for (k, (o, d, w, start)) in [(-1.1_f32, 0.7_f32, 0.08_f32, 0.15_f32), (0.0, 1.0, 0.11, 0.05), (0.9, 0.55, 0.075, 0.25)].into_iter().enumerate() {
++        // Round 4 (review: "streaky, stretched soil texture" on the gully
++        // walls): a fifth wider, so their walls are less steep.
++        for (k, (o, d, w, start)) in [(-1.1_f32, 0.7_f32, 0.1_f32, 0.15_f32), (0.0, 1.0, 0.13, 0.05), (0.9, 0.55, 0.09, 0.25)].into_iter().enumerate() {
+             let meander = 0.07 * noise::fbm(u * 2.2 + k as f32 * 4.7, 0.3, SEED ^ 0x61, 3, 2.0, 0.5);
+             let dt = (off - o * g - meander) / w;
+             // Deeper and shallower along its length, as runoff cut it.
+@@ -384,7 +413,8 @@ pub mod photoreal {
+         // Now and then a deeper bite out of the edge.
+         let bite = smoothstep(0.62, 0.8, 0.5 + 0.5 * noise::fbm(along * 2.2 - 3.1, 0.4, SEED ^ 0x72, 2, 2.0, 0.5));
+         let k = 1.0 - d / 0.08;
+-        (0.012 + 0.03 * n + 0.05 * bite) * k * k
++        // Round 4 (review: "an uneven top edge"): deeper crumbs and bites.
++        (0.016 + 0.042 * n + 0.07 * bite) * k * k
+     }
+ 
+     /// The soil's top at plan point (x, z) (m over the floor), before it is
+@@ -483,7 +513,9 @@ pub mod photoreal {
+             let (sn, cs) = turn.sin_cos();
+             let dir = [tan[0] * cs - tan[1] * sn, tan[0] * sn + tan[1] * cs];
+             let dip = (14.0 + 12.0 * sh::rnd(SEED, i, 87)).to_radians();
+-            let sink = 0.5 + 0.1 * sh::rnd(SEED, i, 88);
++            // Round 4 (review: "separate stones laid in a line on the
++            // soil"): the lowest plate deeper in the bank.
++            let sink = 0.62 + 0.1 * sh::rnd(SEED, i, 88);
+             let mut lift = 0.0_f32;
+             for l in 0..layers {
+                 let j = i + l;
+@@ -508,7 +540,7 @@ pub mod photoreal {
+     /// ... 18 rocks of one size"): more of them on the margins, mostly small
+     /// ones, a few large.
+     type Zone = ([f32; 2], f32, f32, [f32; 2]);
+-    const ZONES: [Zone; 9] = [
++    const ZONES: [Zone; 11] = [
+         // Fallen off the rib, just inside it.
+         ([0.62, 0.74], 0.2, 1.0, [0.0, 0.7]),
+         // Lower down the right margin, where the rib dies out.
+@@ -527,8 +559,18 @@ pub mod photoreal {
+         ([0.92, 0.2], 0.2, 1.0, [0.0, 0.6]),
+         // Under the crest, left of the rib.
+         ([0.82, 0.45], 0.2, 1.0, [0.0, 0.6]),
++        // Round 4 (review: "the reference's few large rocks half-buried
++        // along the scar's edges"): one large rock at the worn track's left
++        // edge half way down, one on the right margin below it (laid before
++        // the others, see [`ORDER`]).
++        ([0.4, 0.15], 0.1, 1.0, [0.85, 1.0]),
++        ([0.3, 0.86], 0.08, 1.0, [0.8, 0.95]),
+     ];
+ 
++    /// The order the zones are laid in: the two large rocks first, so the
++    /// smaller ones settle round them (each zone keeps its own seeds).
++    const ORDER: [usize; 11] = [9, 10, 0, 1, 2, 3, 4, 5, 6, 7, 8];
++
+     /// The rocks the bank holds: the rib's plates, then the others zone by
+     /// zone (seeded throws), each at the link's scale range and never where
+     /// the bank is steeper than the link's slope band, the others apart from
+@@ -540,7 +582,7 @@ pub mod photoreal {
+         let [hx, hz] = half(lay);
+         let mut out: Vec<Rock> = Vec::new();
+         rib(lay, share.max(0.3), cos_max, &mut out);
+-        for (zi, (mid, reach, n, kr)) in ZONES.iter().enumerate() {
++        for (zi, (mid, reach, n, kr)) in ORDER.iter().filter_map(|&z| ZONES.get(z).map(|zone| (z, zone))) {
+             let want = (n * share).round() as usize;
+             let mut got = 0;
+             let c = at_uv(mid[0], mid[1], lay);
+@@ -638,15 +680,19 @@ pub mod photoreal {
+             let rad = r.len * 0.5;
+             let (dx, dz) = (x - r.at[0], z - r.at[1]);
+             let d = (dx * dx + dz * dz).sqrt();
+-            if d > rad * 2.6 {
++            if d > rad * 3.0 {
+                 continue;
+             }
+             let up = -(dx * down[0] + dz * down[1]) / d.max(1e-4);
+             // Highest at the rock's foot, falling away smoothly (no ridge
+-            // with a hollow behind it).
+-            let fall_off = (-((d - rad * 0.55).max(0.0) / (rad * 0.75)).powi(2)).exp();
+-            let side = 0.25 + 0.75 * smoothstep(-0.3, 0.8, up);
+-            h = h.max(rad * 0.16 * fall_off * side);
++            // with a hollow behind it). Round 4 (review: "no soil lips or
++            // ledges where the plates meet the ground"): round the rib's
++            // plates a higher lip all the way round, a broad ledge uphill.
++            // (Higher, 0.42 over 1.15 of the radius, buried the rib.)
++            let (lip, reach, low) = if r.crag { (0.28, 1.0, 0.55) } else { (0.16, 0.75, 0.25) };
++            let fall_off = (-((d - rad * 0.55).max(0.0) / (rad * reach)).powi(2)).exp();
++            let side = low + (1.0 - low) * smoothstep(-0.3, 0.8, up);
++            h = h.max(rad * lip * fall_off * side);
+         }
+         h
+     }
+@@ -757,10 +803,16 @@ pub mod photoreal {
+     /// about 15 levels and a little warmer or cooler; its broad cloud (the
+     /// paint's mottle) turned to brown stains ([`STAIN`], colour B) and pale
+     /// lichen crusts ([`LICHEN`], colour C); fewer dark grains and no pale
+-    /// ones; fully rough.
++    /// ones; fully rough. Round 4 (review: "about half the reference's fine
++    /// detail"; "a cold teal tint"): a coarser grain (number 3: about 210
++    /// per metre, 5 mm grains, two or three pixels in the reference view
++    /// where round 3's 2.6 mm fell under one), more dark grains in the
++    /// stains' grey-brown (so the grain reads as a rough granular face, not
++    /// salt and pepper; pale grains in the lichen's tone glittered gold);
++    /// each rock only warmer, never cooler.
+     fn stone_paint(s: Surface, r: &Rock) -> Surface {
+         let lum = 0.74 + 0.4 * sh::rnd(r.seed, 1, 61);
+-        let warm = (sh::rnd(r.seed, 2, 62) - 0.5) * 0.14;
++        let warm = sh::rnd(r.seed, 2, 62) * 0.05;
+         let lin = |c: [u8; 3], f: f32| {
+             let l = c.map(srgb_to_linear);
+             [l[0] * f * (1.0 + warm), l[1] * f, l[2] * f * (1.0 - warm)]
+@@ -769,9 +821,67 @@ pub mod photoreal {
+             .set_colour(1, lin(STAIN, lum.sqrt()))
+             .set_colour(2, lin(LICHEN, lum.sqrt()))
+             .number(0, 1.0)
+-            .number(4, 0.12)
++            .number(3, 0.12)
++            .number(4, 0.3)
+             .number(5, 0.0)
+-            .number(6, 0.35 + 0.2 * sh::rnd(r.seed, 3, 63))
++            .number(6, 0.3 + 0.2 * sh::rnd(r.seed, 3, 63))
++    }
++
++    /// `m` shaded crisp along its sharp edges: each triangle on corners of
++    /// its own, each corner's normal the mean of the faces round that point
++    /// within [`CREASE`] of the triangle's own (area weighted), so a broken
++    /// face reads as one flat plane with a crisp arris where it meets the
++    /// next, and only gentle bends stay smooth. The triangles are the same.
++    fn crease(m: &Mesh) -> Mesh {
++        use std::collections::HashMap;
++        let cos_max = CREASE.to_radians().cos();
++        let mut ids: HashMap<[i32; 3], usize> = HashMap::new();
++        let weld: Vec<usize> = m
++            .vertices
++            .iter()
++            .map(|v| {
++                let n = ids.len();
++                *ids.entry([(v[0] * 4000.0).round() as i32, (v[1] * 4000.0).round() as i32, (v[2] * 4000.0).round() as i32]).or_insert(n)
++            })
++            .collect();
++        let tris = m.indices.as_chunks::<3>().0;
++        let pos = |i: u32| m.vertices.get(i as usize).map_or([0.0; 3], |v| [v[0], v[1], v[2]]);
++        let face: Vec<[f32; 3]> = tris
++            .iter()
++            .map(|t| {
++                let (a, b, c) = (pos(t[0]), pos(t[1]), pos(t[2]));
++                cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]])
++            })
++            .collect();
++        let unit: Vec<[f32; 3]> = face.iter().map(|f| geo::normalize(*f)).collect();
++        let mut round: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
++        for (f, t) in tris.iter().enumerate() {
++            for &i in t {
++                if let Some(list) = weld.get(i as usize).and_then(|&w| round.get_mut(w)) {
++                    list.push(f);
++                }
++            }
++        }
++        let mut b = MeshBuilder::new();
++        for (f, t) in tris.iter().enumerate() {
++            let own = unit.get(f).copied().unwrap_or([0.0, 1.0, 0.0]);
++            let mut c = [0u32; 3];
++            for (k, &i) in t.iter().enumerate() {
++                let mut s = [0.0_f32; 3];
++                for &g in weld.get(i as usize).and_then(|&w| round.get(w)).map_or(&[][..], |l| l.as_slice()) {
++                    let (Some(u), Some(a)) = (unit.get(g), face.get(g)) else { continue };
++                    if u[0] * own[0] + u[1] * own[1] + u[2] * own[2] >= cos_max {
++                        s = [s[0] + a[0], s[1] + a[1], s[2] + a[2]];
++                    }
++                }
++                let n = if s[0] * s[0] + s[1] * s[1] + s[2] * s[2] > 1e-20 { geo::normalize(s) } else { own };
++                if let Some(slot) = c.get_mut(k) {
++                    *slot = b.vertex(pos(i), n);
++                }
++            }
++            b.tri(c[0], c[1], c[2]);
++        }
++        b.finish()
+     }
+ 
+     /// One rock of the medium rocks, as the generator makes it (its fine dark
+@@ -882,13 +992,20 @@ pub mod photoreal {
+     }
+ 
+     /// The fragments' paints: the rocks' stone a step darker, as it is and
+-    /// a step paler.
+-    fn chip_paints(stone: &Surface) -> [Surface; 3] {
++    /// a step paler; and (round 4, review: the cut faces "dotted with white
++    /// beads ... the reference shows ... grey stones") the stones in the cut
++    /// sides, a darker grey, half in shade under the bank's lip.
++    fn chip_paints(stone: &Surface) -> [Surface; 4] {
+         let a = stone.colour(0);
+         let k = |f: f32, s: u32| stone.seed(s).tint([a[0] * f, a[1] * f, a[2] * f]);
+-        [k(0.74, 11), k(0.95, 12), k(1.12, 13)]
++        let g = (a[0] + a[1] + a[2]) / 3.0 * 0.6;
++        [k(0.74, 11), k(0.95, 12), k(1.12, 13), stone.seed(14).tint([g * 1.04, g, g * 0.94])]
+     }
+ 
++    /// How many crumbs and clods of soil lie on the bank at the default
++    /// stone count.
++    pub const CLODS: f32 = 460.0;
++
+     /// The soil's paints: the loam as folded for a ground it covers; on the
+     /// worn track the same paint a step and two steps paler and dustier (its
+     /// red pulled back a little, as dry dust on worn soil); and a step darker
+@@ -910,19 +1027,53 @@ pub mod photoreal {
+     /// even loam rather than camouflage blotches. (Round 2 tried
+     /// the heap's body tone on the top: a grey mauve beside the reference's
+     /// warm tan.)
++    ///
++    /// Round 4 (the owner on round 2: "looks more like sand than dry dirt";
++    /// review of round 3: "too light and pink-orange ... too even"): dry
++    /// sand is loose single grains, dry loam lies in crumbs and clods with
++    /// its grit masked (soil-texture field guides). So the loam's crumb is
++    /// coarser ([`CRUMB`]: lumps of about 1.5 cm, crumbs of 7 mm, three times
++    /// round 3's, so the earth reads as clods in the reference view where
++    /// round 3's fine grain read as sand), in a darker, less red earth
++    /// ([`EARTH`]) with its pale grains a grey-brown close to it
++    /// ([`GRAIN`]), not pink. The four tones: the bank's earth, a paler
++    /// dusty tone and a paler still (a little greyer, trodden closer), and a
++    /// darker damp tone, loose. (A dry crust cracked into plates, the ground
++    /// recipe's cracks, drew glossy tiles at this scale; the crumb on the cut
++    /// sides drew them near black, 48 against the reference's 74, as round
++    /// 2's did.) The cut sides keep the plain paint in a greyer loam
++    /// ([`CUT`]; review: "smooth plaster dotted with white beads ... the side
++    /// face too red"), with small grey stones of about 2 cm set in it (and
++    /// the bigger ones as geometry, [`chip_paints`]) and a stronger mottle,
++    /// so the face reads granular.
+     fn soil_paints(paint: &Surface) -> ([Surface; 4], Surface) {
+         let lin = |c: [u8; 3]| c.map(srgb_to_linear);
+-        let a = paint.colour(0);
+-        let b = paint.colour(1);
+-        let top = paint.set_colour(1, [a[0] + (b[0] - a[0]) * 0.7, a[1] + (b[1] - a[1]) * 0.7, a[2] + (b[2] - a[2]) * 0.7]).number(6, 0.9);
+-        let dust = |f: [f32; 3]| top.tint([a[0] * f[0], a[1] * f[1], a[2] * f[2]]);
+-        let cut = paint.extras(0).set_colour(0, lin(CUT[0])).set_colour(1, lin(CUT[1])).number(1, 0.04).number(2, 0.12).number(6, 0.3);
+-        ([top, dust([1.04, 1.07, 1.09]), dust([1.1, 1.15, 1.18]), dust([0.84, 0.84, 0.84])], cut)
++        let a = lin(EARTH);
++        let top = paint.set_colour(0, a).set_colour(1, lin(GRAIN)).number(6, 0.9).number(7, CRUMB);
++        let tone = |f: [f32; 3]| top.tint([a[0] * f[0], a[1] * f[1], a[2] * f[2]]);
++        let dust = tone([1.07, 1.09, 1.12]).number(6, 0.86);
++        let pale = tone([1.13, 1.15, 1.18]).number(6, 0.84);
++        let damp = tone([0.76, 0.76, 0.76]).number(6, 0.95);
++        let cut = paint.extras(0).set_colour(0, lin(CUT[0])).set_colour(1, lin(CUT[1])).number(1, 0.035).number(2, 0.14).number(6, 0.55);
++        ([top, dust, pale, damp], cut)
+     }
+ 
+-    /// The cut sides' paint (sRGB): the folded dark loam heap's own clod tone
+-    /// (the soil module's CLOD) a step darker, and the stones set in it.
+-    const CUT: [[u8; 3]; 2] = [[96, 80, 68], [106, 97, 88]];
++    /// The bank's dry earth and its crumb's pale grains (sRGB): the folded
++    /// loam's turf body (104, 83, 68) a little darker (the crumb's cool pores
++    /// and shade grey it, so the paint keeps its warmth);
++    /// the grains a grey-brown a step paler (the loam's own are 158, 117,
++    /// 93: a pink speckle under the studio key).
++    const EARTH: [u8; 3] = [91, 73, 59];
++    const GRAIN: [u8; 3] = [118, 104, 92];
++    /// The crumb's scale (the ground recipe's number 7: 1 + 49 x per m): 22
++    /// per m, plates of 4.6 cm (round 3's 1, 50 per m, drew grains under a
++    /// pixel: a sandy speckle).
++    const CRUMB: f32 = 0.42;
++
++    /// The cut sides' paint (sRGB): a darker, greyer loam than the top's (a
++    /// cut through the bank, under the dry crust), and the grey stones set
++    /// in it.
++    const CUT: [[u8; 3]; 2] = [[88, 76, 66], [80, 78, 75]];
+ 
+     /// The soil: its top (four tones: by how worn it is, and in pale dusty
+     /// and darker damp patches over the bank) and its four cut sides, the top
+@@ -949,18 +1100,23 @@ pub mod photoreal {
+                 let a = (j * row + i) as u32;
+                 let r = row as u32;
+                 b.quad(a, a + r, a + r + 1, a + 1);
+-                // How worn: the track's share, broken up into patches of a
+-                // few tens of centimetres (pale dust) and, off the track,
+-                // darker damp patches.
++                // How worn: pale dusty patches of a few tens of centimetres
++                // over the whole bank, a little more of them on the worn
++                // track, and darker damp patches between. Round 4 (review:
++                // the track 124 against the reference's 100, paler than the
++                // bank round it; "lacks darker damp and dusty variation"):
++                // the track no paler than the rest, the patches over all of
++                // it.
+                 let (x, z) = ((px(i) + px(i + 1)) * 0.5, (pz(j) + pz(j + 1)) * 0.5);
+                 let patch = noise::fbm(x * 2.2 - 2.0, z * 2.2 + 1.1, SEED ^ 0x81, 3, 2.0, 0.55);
+-                let w = 0.85 * track(x, z, lay) + 0.34 * patch + 0.12 * noise::fbm(x * 7.0 + 0.6, z * 7.0 - 1.9, SEED ^ 0x82, 2, 2.0, 0.5);
+-                let damp = noise::fbm(x * 1.6 + 5.1, z * 1.6 - 3.3, SEED ^ 0x83, 3, 2.0, 0.55);
+-                let t = if w > 0.7 {
++                let w = 0.3 * track(x, z, lay) + 0.55 * patch + 0.15 * noise::fbm(x * 7.0 + 0.6, z * 7.0 - 1.9, SEED ^ 0x82, 2, 2.0, 0.5);
++                // Damp lingers in the gullies' floors.
++                let damp = noise::fbm(x * 1.6 + 5.1, z * 1.6 - 3.3, SEED ^ 0x83, 3, 2.0, 0.55) - 0.35 * gullies(x, z, lay).1;
++                let t = if w > 0.36 {
+                     2
+-                } else if w > 0.36 {
++                } else if w > 0.16 {
+                     1
+-                } else if damp < -0.2 {
++                } else if damp < -0.12 {
+                     3
+                 } else {
+                     0
+@@ -1050,15 +1206,54 @@ pub mod photoreal {
+         (tops, sides)
+     }
+ 
+-    /// The stony soil scar laid: the soil (its top in four tones and its
+-    /// cut sides), each rock and cobble its own part (the rib's rocks laid as
+-    /// plates), the fragments in three tones.
++    /// Crumbs and clods of the soil lying on its top (round 4, the owner:
++    /// "looks more like sand than dry dirt"; dry loam lies in clods, sand in
++    /// loose grains): lumps of 1.5 to 5 cm, a few flat faces each, a third
++    /// to a half in the soil, most on the margins, round the rocks and on
++    /// the rib, fewer on the worn track; each in the bank's earth or its
++    /// damp tone (merged into those tones' tops, `tops[0]` and `tops[3]`).
++    fn clods(lay: &Lay, rocks: &[Rock], tops: &mut [Mesh; 4]) {
++        let [hx, hz] = half(lay);
++        let (ix, iz) = (hx - 0.04, hz - 0.04);
++        let want = (CLODS * lay.stones.max(0.0)) as u32;
++        let mut laid = 0u32;
++        for i in 0..want * 6 {
++            if laid >= want {
++                break;
++            }
++            let x = sh::range(SEED ^ 0xc1, i, 1, -ix, ix);
++            let z = sh::range(SEED ^ 0xc1, i, 2, -iz, iz);
++            let (u, v) = uv(x, z, lay);
++            let near = rocks.iter().any(|r| (r.at[0] - x).powi(2) + (r.at[1] - z).powi(2) < (r.len * 1.3).powi(2));
++            let on = rocks.iter().any(|r| (r.at[0] - x).powi(2) + (r.at[1] - z).powi(2) < (r.len * 0.45).powi(2));
++            let margin = smoothstep(0.3, 0.08, v) + smoothstep(0.75, 0.95, v) + smoothstep(0.8, 0.95, u);
++            let keep = 0.3 + 0.3 * margin + if near { 0.35 } else { 0.0 } - 0.22 * track(x, z, lay);
++            if on || sh::rnd(SEED ^ 0xc1, i, 3) > keep {
++                continue;
++            }
++            let size = 0.015 + 0.035 * sh::rnd(SEED ^ 0xc1, i, 4).powi(2);
++            let m = chip(SEED ^ 0xc1, i, size, false);
++            let height = geo::bounds(&m).1[1];
++            let placed = set_in(m, [x, z], sh::rnd(SEED ^ 0xc1, i, 5) * sh::TAU, 0.9, height * 0.4, height * (0.3 + 0.2 * sh::rnd(SEED ^ 0xc1, i, 6)), lay);
++            let tone = if sh::rnd(SEED ^ 0xc1, i, 7) < 0.4 { 3 } else { 0 };
++            if let Some(t) = tops.get_mut(tone) {
++                geo::merge(t, &placed);
++            }
++            laid += 1;
++        }
++    }
++
++    /// The stony soil scar laid: the soil (its top in four tones, with its
++    /// clods, and its cut sides), each rock and cobble its own part (the
++    /// rib's rocks laid as plates), the fragments in three tones and the cut
++    /// sides' stones in a fourth.
+     /// Standing on the floor (y = 0), its centre over the origin.
+     pub fn lay(lay: Lay) -> Vec<Part> {
+         let paint = crate::linked::surface(super::SOIL, super::PHOTOREAL).unwrap_or_else(crate::soil::ground);
+         let (tones, wall) = soil_paints(&paint);
+         let rocks = rocks(&lay);
+-        let (tops, sides) = soil(&lay, &rocks);
++        let (mut tops, sides) = soil(&lay, &rocks);
++        clods(&lay, &rocks, &mut tops);
+         let mut parts: Vec<Part> = tops.into_iter().zip(tones).filter(|(m, _)| !m.indices.is_empty()).map(|(m, s)| Part::surfaced(m, s)).collect();
+         parts.push(Part::surfaced(sides, wall));
+         let (down, across) = fall(&lay);
+@@ -1078,14 +1273,14 @@ pub mod photoreal {
+                 let sink = lay.sink * (0.8 + 0.3 * sh::rnd(r.seed, 5, 73));
+                 set_in(m, r.at, r.yaw, 0.75, height * 0.1, height * sink * 0.85, &lay)
+             };
+-            parts.push(Part::surfaced(bury(&placed, &surf), s));
++            parts.push(Part::surfaced(crease(&bury(&placed, &surf)), s));
+             if stone.is_none() {
+                 stone = Some(s);
+             }
+         }
+         let Some(stone) = stone else { return parts };
+         let paints = chip_paints(&stone);
+-        let mut bins: [Mesh; 3] = Default::default();
++        let mut bins: [Mesh; 4] = Default::default();
+         let [hx, hz] = half(&lay);
+         let (ix, iz) = (hx - 0.03, hz - 0.03);
+         let inside = |x: f32, z: f32| x.abs() < ix && z.abs() < iz;
+@@ -1139,7 +1334,9 @@ pub mod photoreal {
+         }
+         // Grit: a fine gravel layer over the whole bank, thick round the
+         // rocks and in the gullies' floors, thinner on the worn track.
+-        let n_grit = (1400.0 * amount) as u32;
++        // Round 4: fewer (the soil's own clods take their place on the
++        // budget; grit everywhere read as sand).
++        let n_grit = (1000.0 * amount) as u32;
+         laid = 0;
+         for i in 0..n_grit * 5 {
+             if laid >= n_grit {
+@@ -1182,7 +1379,7 @@ pub mod photoreal {
+                 _ => (hx, a * iz, [1.0, 0.0, 0.0]),
+             };
+             let wall = top(x, z, &lay);
+-            let size = 0.02 + 0.06 * sh::rnd(SEED ^ 0x99, i, 52).powi(2);
++            let size = 0.025 + 0.06 * sh::rnd(SEED ^ 0x99, i, 52).powi(2);
+             if wall < size * 1.6 {
+                 continue;
+             }
+@@ -1192,7 +1389,7 @@ pub mod photoreal {
+             // Set in the leaning face at its height, a third of it proud.
+             let lift = size * 0.3 - BATTER * (wall - y);
+             geo::transform(&mut m, [1.0; 3], [x - out[0] * lift, y, z - out[2] * lift]);
+-            geo::merge(&mut bins[(sh::rnd(SEED ^ 0x99, i, 55) * 3.0) as usize % 3], &m);
++            geo::merge(&mut bins[3], &m);
+         }
+         for (m, s) in bins.into_iter().zip(paints) {
+             if !m.indices.is_empty() {
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs b/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
+index 56a808cefc6abe6af52e96ef45fd94f15096e99a..46090797fc7455d7915e214c7fa30e1ddfd4af84 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/scar.rs
+@@ -50,10 +50,15 @@ const FOV: f32 = 18.0;
+ /// lit, its front cut face in half shade, its right side in shade). Round 3
+ /// (review: "the slab's cast shadow is weak"): a little further round to the
+ /// left and stronger, over a weaker fill, so the block's shadow falls darker
+-/// on the floor to its right.
++/// on the floor to its right. Round 4 (review: "a hard near-black wedge (L
++/// 53) hugs the right side face, where the reference's shadow is soft and
++/// mid-grey (95-113)"): a broad key (25 degrees across: a wide penumbra
++/// spreading right and to the front) and the shadow half as deep
++/// ([`SHADOW`], the shadow map's strength: measured 106 on the floor).
+ const SUN: f32 = -118.0;
+ const SUN_EL: f32 = 60.0;
+-const SOFT: f32 = 10.0;
++const SOFT: f32 = 25.0;
++const SHADOW: f32 = 0.5;
+ const LIGHT: f32 = 6.6;
+ const FILL: f32 = 0.72;
+ const EXPOSURE: f32 = 0.5;
+@@ -81,6 +86,7 @@ pub struct ScarScene {
+     sun: F32Param,
+     sun_el: F32Param,
+     soft: F32Param,
++    shadow: F32Param,
+     light: F32Param,
+     fill: F32Param,
+     exposure: F32Param,
+@@ -98,7 +104,7 @@ pub struct ScarScene {
+     sink: F32Param,
+     stones: F32Param,
+     /// The light and view the scene was last set up for (NaN: not yet).
+-    lit_for: [f32; 18],
++    lit_for: [f32; 19],
+     /// The model and the placement it was laid for.
+     model: Option<(ModelId, [f32; 10])>,
+ }
+@@ -117,6 +123,7 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+     let sun = kit.param_f32(p("sun", SUN, -180.0, 180.0, "The key light's heading off the camera's (degrees; negative: from the left)"))?;
+     let sun_el = kit.param_f32(p("sun_el", SUN_EL, 5.0, 89.0, "The key light's elevation (degrees)"))?;
+     let soft = kit.param_f32(p("soft", SOFT, 1.0, 25.0, "The key light's size: how soft the shadows are (degrees)"))?;
++    let shadow = kit.param_f32(p("shadow", SHADOW, 0.0, 1.0, "How deep the key light's shadows are (1: black where the key is hidden)"))?;
+     let light = kit.param_f32(p("light", LIGHT, 0.1, 8.0, "The key light's strength"))?;
+     let fill = kit.param_f32(p("fill", FILL, 0.0, 2.0, "The studio's even fill light"))?;
+     let exposure = kit.param_f32(p("exposure", EXPOSURE, 0.05, 4.0, "The picture's exposure"))?;
+@@ -145,6 +152,7 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+         sun,
+         sun_el,
+         soft,
++        shadow,
+         light,
+         fill,
+         exposure,
+@@ -161,7 +169,7 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+         rocks,
+         sink,
+         stones,
+-        lit_for: [f32::NAN; 18],
++        lit_for: [f32::NAN; 19],
+         model: None,
+     });
+     Ok(())
+@@ -214,7 +222,7 @@ fn model(world: &mut World, lay: Lay) -> Option<ModelId> {
+ 
+ pub fn draw(world: &mut World) {
+     let mut g = *world.res::<ScarScene>();
+-    let (view, yaw, el, dist, aim, fov, sun, sun_el, soft, light, fill, exposure, ao, back, floor, lay) = {
++    let (view, yaw, el, dist, aim, fov, sun, sun_el, soft, shadow, light, fill, exposure, ao, back, floor, lay) = {
+         let reg = world.res::<ParamRegistry>();
+         (
+             reg.f32(g.view).round().clamp(0.0, 2.0),
+@@ -226,6 +234,7 @@ pub fn draw(world: &mut World) {
+             reg.f32(g.sun),
+             reg.f32(g.sun_el),
+             reg.f32(g.soft),
++            reg.f32(g.shadow),
+             reg.f32(g.light),
+             reg.f32(g.fill),
+             reg.f32(g.exposure),
+@@ -246,7 +255,7 @@ pub fn draw(world: &mut World) {
+             },
+         )
+     };
+-    let lit = [view, yaw, el, dist, sun, sun_el, soft, light, fill, exposure, back[0], back[1], back[2], aim[0], aim[1], aim[2], fov, ao];
++    let lit = [view, yaw, el, dist, sun, sun_el, soft, light, fill, exposure, back[0], back[1], back[2], aim[0], aim[1], aim[2], fov, ao, shadow];
+     if lit != g.lit_for {
+         let mut reg = world.res_mut::<ParamRegistry>();
+         let _ = evani_procedural::studio::apply(&mut reg);
+@@ -283,6 +292,7 @@ pub fn draw(world: &mut World) {
+         // metre high).
+         set(&mut reg, "fx.shadows.distance", ParamValue::F32(5.0));
+         set(&mut reg, "fx.shadows.bias", ParamValue::F32(0.0001));
++        set(&mut reg, "fx.shadows.strength", ParamValue::F32(shadow));
+         set(&mut reg, "fx.shadows.normal_offset", ParamValue::F32(0.004));
+         set(&mut reg, "look.stylizedpbr.pcss_light_deg", ParamValue::F32(soft));
+         set(&mut reg, "look.stylizedpbr.pcss_search", ParamValue::F32(24.0));

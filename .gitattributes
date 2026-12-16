@@ -1,0 +1,6 @@
+* -text
+source/** linguist-vendored
+patches/** linguist-generated
+tasks/** linguist-generated
+data/** linguist-generated
+media/** binary

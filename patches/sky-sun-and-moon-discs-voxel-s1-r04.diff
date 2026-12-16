@@ -1,0 +1,363 @@
+diff --git a/crates/evani-material-proc/shaders/sky_discs.wgsl b/crates/evani-material-proc/shaders/sky_discs.wgsl
+index 5794bb476877395d4e41db7ccb70f54d39858785..a7ed792a2adcdcad5db4644df238592f5fc7fa39 100644
+--- a/crates/evani-material-proc/shaders/sky_discs.wgsl
++++ b/crates/evani-material-proc/shaders/sky_discs.wgsl
+@@ -21,7 +21,7 @@
+ // colour below the sun's height too, the haze's unevenness], [the haze's
+ // own light towards the sun, the angle off the sun it gives way to the
+ // haze's light all round over (rad; 0: the same light all round)], [the
+-// voxel blocks' size (pixels; 0: smooth), the moon's tint (rgb)], [the tint of the aureole's tight core (rgb), 0]. Record 14.x zero:
++// voxel blocks' size (pixels; 0: smooth), the moon's tint (rgb)], [the tint of the aureole's tight core (rgb), the share of it on the skirt and broad lobe too]. Record 14.x zero:
+ // off, the dome draws its own sun disc and sky. Angles off a disc's centre come from the cross product (the
+ // sine), not acos of the dot product, which loses its precision this close
+ // to 1. The code is kept short: a sky-only scene ships it whole.
+@@ -154,9 +154,11 @@ fn mp_discs(d: vec3f, s: vec3f, sc: vec3f, fex: vec3f, on: f32, un: f32) -> vec3
+         let w = sqrt(max(g * g - v * v, .0) / max(n.x * n.x, 1.) + v * v);
+         let ar = mp_dk_air(s.y) / mp_dk_air(d.y) - 1.;
+         let c = sc * pow(max(fex, vec3f(1e-9)), vec3f(select(q.z, n.y, ar > .0) * ar));
+-        // The aureole's tint (kit_data[26]) colours its tight core only: the
+-        // skirt and the broad lobe, the wider sky's light, stay as they are.
+-        o += rs.z * c * ((1. - sk.w) * exp(-g / rs.w) * kit_data[26].xyz + sk.w * exp(-w / (rs.w * sk.z)) + q.x * exp(-g / q.y)) * mp_dk_warm(d, s, un) * un;
++        // The aureole's tint (kit_data[26].xyz) colours its tight core, and
++        // with kit_data[26].w that share of it the skirt and the broad lobe
++        // too (0: they stay the wider sky's light).
++        let tt = kit_data[26];
++        o += rs.z * c * ((1. - sk.w) * exp(-g / rs.w) * tt.xyz + (sk.w * exp(-w / (rs.w * sk.z)) + q.x * exp(-g / q.y)) * mix(vec3f(1.), tt.xyz, tt.w)) * mp_dk_warm(d, s, un) * un;
+     }
+     let m = rm.xyz;
+     let t = d - m * dot(d, m);
+diff --git a/crates/evani-material-proc/src/discs.rs b/crates/evani-material-proc/src/discs.rs
+index c23a2f463c3df39b19663b89ef86f222b5072c76..e867315472d3efea487be9c710972af9956fdbbf 100644
+--- a/crates/evani-material-proc/src/discs.rs
++++ b/crates/evani-material-proc/src/discs.rs
+@@ -89,14 +89,16 @@
+ //! `sky.horizon_haze_sun_blue`, `sky.horizon_haze_sun_width`,
+ //! `sky.disc_voxel`, `sky.moon_tint_red`, `sky.moon_tint_green`,
+ //! `sky.moon_tint_blue`, `sky.disc_glow_tint_red`, `sky.disc_glow_tint_green`,
+-//! `sky.disc_glow_tint_blue`.
++//! `sky.disc_glow_tint_blue`, `sky.disc_glow_tint_reach`.
+ //!
+ //! - **Voxel blocks, the moon's tint** (column 85): `voxel` draws the sun's
+ //!   disc and the moon in square blocks that many pixels across, each the
+ //!   mean of the disc over it (the Voxel style's small steps; a thin
+ //!   crescent stays one continuous stepped arc); `moon_tint` multiplies the
+ //!   moon's light per colour; `glow_tint` the sun's aureole's (a stylised
+-//!   sky's yellower glow, the wider sky left as it is).
++//!   sky's yellower glow, the wider sky left as it is), and with
++//!   `glow_tint_reach` (round 4) that share of it its skirt and broad lobe's
++//!   too (a stylised sky's wide gold halo; 0: the tight core only).
+ 
+ use evani_core::params::{BoolParam, F32Param, ParamDef, ParamError, ParamRegistry};
+ 
+@@ -243,6 +245,10 @@ pub struct SkyDiscs {
+     /// blue: the yellow-orange halo of a stylised sky). The disc and the
+     /// wider sky are left as they are.
+     pub glow_tint: [f32; 3],
++    /// How far the aureole's tint colours its skirt and broad lobe too (0:
++    /// the tight core only, as before; 1: the whole aureole), so a stylised
++    /// sky's wide halo can be gold rather than the low sun's deep orange.
++    pub glow_tint_reach: f32,
+ }
+ 
+ impl Default for SkyDiscs {
+@@ -292,6 +298,7 @@ impl Default for SkyDiscs {
+             voxel: 0.0,
+             moon_tint: [1.0; 3],
+             glow_tint: [1.0; 3],
++            glow_tint_reach: 0.0,
+         }
+     }
+ }
+@@ -337,7 +344,7 @@ impl SkyDiscs {
+             [self.broad.clamp(0.0, 1.0), self.broad_width.clamp(1.0, 90.0).to_radians(), self.glow_low.clamp(0.0, 1.0), self.uneven.clamp(0.0, 0.5)],
+             [self.haze_sun[0].clamp(0.0, 400.0), self.haze_sun[1].clamp(0.0, 400.0), self.haze_sun[2].clamp(0.0, 400.0), self.haze_sun_width.clamp(0.0, 90.0).to_radians()],
+             [self.voxel.clamp(0.0, 16.0), self.moon_tint[0].clamp(0.0, 4.0), self.moon_tint[1].clamp(0.0, 4.0), self.moon_tint[2].clamp(0.0, 4.0)],
+-            [self.glow_tint[0].clamp(0.0, 4.0), self.glow_tint[1].clamp(0.0, 4.0), self.glow_tint[2].clamp(0.0, 4.0), 0.0],
++            [self.glow_tint[0].clamp(0.0, 4.0), self.glow_tint[1].clamp(0.0, 4.0), self.glow_tint[2].clamp(0.0, 4.0), self.glow_tint_reach.clamp(0.0, 1.0)],
+         ]
+     }
+ 
+@@ -404,10 +411,10 @@ const WARM_FALL: f32 = 25.0;
+ 
+ /// `(suffix, min, max, step, description)` per float param, in
+ /// [`SkyDiscs`] field order (the two switches left out).
+-const FLOATS: [(&str, f32, f32, f32, &str); 49] = [
++const FLOATS: [(&str, f32, f32, f32, &str); 50] = [
+     ("disc_size", 0.05, 10.0, 0.01, "The sun's apparent diameter (degrees; 0.53 is the real sun)"),
+     ("disc_limb", 0.0, 0.8, 0.01, "The sun's limb darkening (0: a flat disc; 0.6: the real sun's)"),
+-    ("disc_glow", 0.0, 60.0, 0.01, "The aureole round the sun: the haze's bright glow close to it"),
++    ("disc_glow", 0.0, 400.0, 0.01, "The aureole round the sun: the haze's bright glow close to it"),
+     ("disc_glow_width", 0.05, 20.0, 0.01, "How far the aureole's core reaches from the sun (degrees)"),
+     ("disc_skirt", 1.0, 30.0, 0.01, "How many times wider the aureole's skirt is than its core"),
+     ("disc_skirt_share", 0.0, 1.0, 0.01, "The skirt's share of the aureole"),
+@@ -454,6 +461,7 @@ const FLOATS: [(&str, f32, f32, f32, &str); 49] = [
+     ("disc_glow_tint_red", 0.0, 4.0, 0.01, "The sun's glow's tint: a multiplier on its red (1: the sun's light through the air)"),
+     ("disc_glow_tint_green", 0.0, 4.0, 0.01, "The sun's glow's tint: a multiplier on its green"),
+     ("disc_glow_tint_blue", 0.0, 4.0, 0.01, "The sun's glow's tint: a multiplier on its blue"),
++    ("disc_glow_tint_reach", 0.0, 1.0, 0.01, "How far the sun's glow's tint colours its wide skirt and broad lobe too (0: its tight core only)"),
+ ];
+ 
+ /// The registry handles of the disc params.
+@@ -461,7 +469,7 @@ const FLOATS: [(&str, f32, f32, f32, &str); 49] = [
+ pub struct DiscHandles {
+     on: BoolParam,
+     moon: BoolParam,
+-    f: [F32Param; 49],
++    f: [F32Param; 50],
+ }
+ 
+ impl DiscHandles {
+@@ -525,18 +533,19 @@ impl DiscHandles {
+             s.glow_tint[0],
+             s.glow_tint[1],
+             s.glow_tint[2],
++            s.glow_tint_reach,
+         ];
+         let mut f = Vec::with_capacity(FLOATS.len());
+         for (i, (suffix, min, max, step, describe)) in FLOATS.into_iter().enumerate() {
+             f.push(reg.register_f32(ParamDef::f32(&format!("sky.{suffix}"), v[i]).range(min, max).step(step).describe(describe).owner(owner))?);
+         }
+-        let f: [F32Param; 49] = f.try_into().map_err(|_| ParamError::Unknown("sky.discs".into()))?;
++        let f: [F32Param; 50] = f.try_into().map_err(|_| ParamError::Unknown("sky.discs".into()))?;
+         Ok(DiscHandles { on, moon, f })
+     }
+ 
+     /// The current discs.
+     pub fn read(&self, reg: &ParamRegistry) -> SkyDiscs {
+-        let [sun_size, limb, glow, glow_width, skirt, skirt_share, skirt_flat, glow_sun, pixel, core, core_size, disc_bright, warmth, warmth_height, warmth_sun, warmth_round, warm_green, warm_blue, grain, moon_elevation, moon_azimuth, moon_size, moon_bright, earthshine, maria, moon_tilt, moon_phase, moon_soft, moon_horns, haze, haze_height, haze_red, haze_green, haze_blue, broad, broad_width, glow_low, uneven, haze_sun_red, haze_sun_green, haze_sun_blue, haze_sun_width, voxel, tint_red, tint_green, tint_blue, glow_red, glow_green, glow_blue] =
++        let [sun_size, limb, glow, glow_width, skirt, skirt_share, skirt_flat, glow_sun, pixel, core, core_size, disc_bright, warmth, warmth_height, warmth_sun, warmth_round, warm_green, warm_blue, grain, moon_elevation, moon_azimuth, moon_size, moon_bright, earthshine, maria, moon_tilt, moon_phase, moon_soft, moon_horns, haze, haze_height, haze_red, haze_green, haze_blue, broad, broad_width, glow_low, uneven, haze_sun_red, haze_sun_green, haze_sun_blue, haze_sun_width, voxel, tint_red, tint_green, tint_blue, glow_red, glow_green, glow_blue, glow_tint_reach] =
+             self.f.map(|h| reg.f32(h));
+         SkyDiscs {
+             on: reg.bool(self.on),
+@@ -582,6 +591,7 @@ impl DiscHandles {
+             voxel,
+             moon_tint: [tint_red, tint_green, tint_blue],
+             glow_tint: [glow_red, glow_green, glow_blue],
++            glow_tint_reach,
+         }
+     }
+ }
+@@ -637,6 +647,8 @@ mod tests {
+         assert_eq!(r[12], [1.0, 1.0, 1.0, 0.0]);
+         let yellow = SkyDiscs { on: true, glow_tint: [1.0, 1.5, 1.6], ..SkyDiscs::default() };
+         assert_eq!(yellow.records(sun)[12], [1.0, 1.5, 1.6, 0.0]);
++        let gold = SkyDiscs { on: true, glow_tint: [1.0, 1.5, 1.6], glow_tint_reach: 0.7, ..SkyDiscs::default() };
++        assert_eq!(gold.records(sun)[12], [1.0, 1.5, 1.6, 0.7]);
+     }
+ 
+     /// The phase follows the angle to the sun: new beside it, half at 90
+diff --git a/crates/evani-procedural-lib/src/sunmoon.rs b/crates/evani-procedural-lib/src/sunmoon.rs
+index aa9ae9164eb726309f9ceb0be668fbe8443df054..2209e99cc764102dbe432970f02b84012f773781 100644
+--- a/crates/evani-procedural-lib/src/sunmoon.rs
++++ b/crates/evani-procedural-lib/src/sunmoon.rs
+@@ -17,7 +17,7 @@
+ 
+ use evani_core::params::{ParamRegistry, ParamValue};
+ use evani_material_proc::SkyDiscs;
+-use evani_material_proc::sky::{CloudHorizon, CloudVolume, SkyParams};
++use evani_material_proc::sky::{CloudHorizon, CloudVolume, SkyGlow, SkyParams};
+ 
+ /// The golden-hour clear sky the discs are shown in. Fitted to the
+ /// reference photograph's colours (round 2: 230 boxes from the zenith to
+@@ -139,6 +139,7 @@ pub fn photoreal() -> SkyDiscs {
+         voxel: 0.0,
+         moon_tint: [1.0; 3],
+         glow_tint: [1.0; 3],
++        glow_tint_reach: 0.0,
+     }
+ }
+ 
+@@ -160,14 +161,26 @@ pub fn moon_above_sun(sun_elevation: f32, sun_azimuth: f32, elongation: f32) ->
+ /// zenith, a little more blue scattering), a soft mauve through the
+ /// middle and an even orange along the skyline: 11.8 levels RMS over the
+ /// sky boxes (round 2's sky: 26.6).
++///
++/// Round 4 (2026-11-26): fitted again after the glow and low band records
++/// were read from their own places (they had been reading the discs' voxel
++/// block size and moon tint, which deepened the sky high up away from the
++/// sun and left the low band off), three damped least-squares passes on
++/// real captures (33 values: the 384 sky boxes, the fan round the sun and,
++/// new, the ten rows over the skyline in 24 boxes): a paler, bluer zenith
++/// (far less deepening), a redder, pinker middle and a low band tinted a
++/// little brighter and bluer over the lowest few degrees, so the salmon
++/// reaches down to the orange skyline. 5.4 levels RMS over the sky boxes
++/// (round 3's: 12.4), the rows over the skyline 5.5 (30.8).
+ pub fn voxel_sky() -> SkyParams {
+     SkyParams {
+-        rayleigh: 2.266,
+-        brightness: 2.739,
++        rayleigh: 2.231,
++        brightness: 2.882,
+         horizon: CloudHorizon {
+-            tint: [1.296, 0.73, 1.062],
+-            deep: 0.868,
++            tint: [1.454, 0.672, 1.093],
++            deep: 0.177,
+             volume: CloudVolume { on: false, ..CloudVolume::default() },
++            glow: SkyGlow { low_tint: [1.124, 1.162, 1.284], low_height: 0.0765, ..SkyGlow::default() },
+             ..CloudHorizon::default()
+         },
+         ..photoreal_sky()
+@@ -195,46 +208,64 @@ pub fn voxel_sky() -> SkyParams {
+ /// in the last slot of the discs' last record: any value but 0 there changed
+ /// the whole sky's warmth and dropped the skyline haze on the GPU, even with
+ /// the blocks off (cause not found), so it was dropped; that slot stays 0.)
++/// That slot was read as the sky's glow record: the cause, fixed in round 4.
++///
++/// Round 4 (2026-11-26): the glow fitted with the sky (above) and the
++/// aureole's gold tint reaching its skirt and broad lobe too
++/// (`glow_tint_reach`): a wide, round warm halo, the sun's own colour kept
++/// below its height down to the skyline (`glow_low`), so the horizon under
++/// the sun stays its brightest orange instead of sinking to dark red; the
++/// fan round the sun 8.0 levels RMS (round 3's: 24.2). The sun a larger,
++/// dimmer, flatter disc (`disc_bright` 0.0005, `limb` 0.1) whose white core
++/// covers nine tenths of it: a cream stepped disc about 28 pixels across,
++/// no longer burnt out to pure white, with the reference's pale gold rim
++/// and no pink fringe. The moon an even, warmer cream (no maria, less blue)
++/// and a fuller crescent ([`VOXEL_MOON_PHASE`]).
+ pub fn voxel() -> SkyDiscs {
+     SkyDiscs {
+         sun_size: VOXEL_SUN_SIZE,
++        disc_bright: 0.0005,
+         core: 0.8,
+-        core_size: 0.85,
+-        limb: 0.35,
+-        glow: 55.26,
+-        glow_width: 0.522,
+-        skirt: 2.987,
+-        skirt_share: 0.133,
+-        skirt_flat: 2.521,
+-        glow_sun: 0.321,
+-        broad: 0.0105,
+-        broad_width: 14.82,
+-        warmth: 0.749,
+-        warmth_height: 0.209,
+-        warmth_sun: 0.9825,
+-        warmth_round: 0.273,
+-        warm_green: 0.832,
+-        warm_blue: 0.0415,
+-        haze: 0.124,
++        core_size: 0.9,
++        limb: 0.1,
++        glow: 69.46,
++        glow_width: 0.661,
++        skirt: 3.79,
++        skirt_share: 0.2204,
++        skirt_flat: 2.873,
++        glow_sun: 0.7516,
++        broad: 0.01556,
++        broad_width: 10.11,
++        warmth: 0.6865,
++        warmth_height: 0.396,
++        warmth_sun: 0.3578,
++        warmth_round: 0.1464,
++        warm_green: 0.7792,
++        warm_blue: 0.1244,
++        haze: 0.2406,
+         haze_height: 0.03,
+         haze_tint: [0.45, 0.17, 0.08],
+-        glow_low: 0.169,
+-        uneven: 0.093,
++        glow_low: 0.8648,
++        uneven: 0.0,
+         moon_size: VOXEL_MOON_SIZE,
+-        moon_bright: 1.4,
+-        moon_soft: 0.7,
++        moon_bright: 1.6,
++        moon_soft: 0.6,
+         moon_horns: 0.25,
++        maria: 0.0,
+         voxel: VOXEL_BLOCK,
+-        moon_tint: [1.27, 0.91, 0.98],
+-        glow_tint: [1.0, 1.639, 1.854],
++        moon_tint: [1.55, 0.98, 0.72],
++        glow_tint: [1.325, 2.067, 2.158],
++        glow_tint_reach: 0.4216,
+         ..photoreal()
+     }
+ }
+ 
+ /// The Voxel reference's sun disc (degrees): the locked reference draws a
+ /// 27 pixel cream-white disc on a 60 degree view (0.97 degrees, about twice
+-/// the real sun), so the style's sun is drawn at that size.
+-pub const VOXEL_SUN_SIZE: f32 = 0.97;
++/// the real sun). Round 4: 1.17, as the dimmer, flatter disc's bright part
++/// ends a little inside its edge (28 pixels over the brightest level, the
++/// reference's 580 pixels; round 3's 0.97 drew 464).
++pub const VOXEL_SUN_SIZE: f32 = 1.17;
+ /// The Voxel reference's crescent: its horns 34 pixels apart on a 60
+ /// degree view (1.22 degrees); 1.4 draws it at the picture's size once
+ /// its horns fade (best overlap with the reference's crescent of 1.15,
+@@ -243,9 +274,10 @@ pub const VOXEL_MOON_SIZE: f32 = 1.4;
+ /// Its crescent's lit side, turned from the true sun direction (the sun
+ /// low to its lower left) to its lower right, and its thickness (degrees,
+ /// `sky.moon_tilt` / `sky.moon_phase`; chosen from -100, -108 and -116 by
+-/// 45 to 70 on the crescent's overlap with the reference's).
++/// 45 to 70 on the crescent's overlap with the reference's; round 4: 62,
++/// a fifth thicker, as the reference's fuller crescent body).
+ pub const VOXEL_MOON_TILT: f32 = -108.0;
+-pub const VOXEL_MOON_PHASE: f32 = 55.0;
++pub const VOXEL_MOON_PHASE: f32 = 62.0;
+ /// The Voxel recipe's block size (pixels): the discs' outlines and the
+ /// crescent's horns step in 2 pixel squares, as the style draws its edges.
+ pub const VOXEL_BLOCK: f32 = 2.0;
+@@ -289,6 +321,15 @@ fn params_of(s: &SkyParams, d: &SkyDiscs) -> Vec<(&'static str, ParamValue)> {
+     out.push(("sky.tint", ParamValue::Color(s.horizon.tint)));
+     out.push(("sky.zenith_deep", ParamValue::F32(s.horizon.deep)));
+     out.push(("sky.cloud_volume", ParamValue::Bool(s.horizon.volume.on)));
++    // The clear sky's glow and low band (round 4: read from their own
++    // records again, so the Voxel sky sets them; the photoreal recipe keeps
++    // their defaults, which leave its sky as it was).
++    let g = s.horizon.glow;
++    out.push(("sky.away_deep", ParamValue::F32(g.away)));
++    out.push(("sky.glow_spread", ParamValue::F32(g.spread)));
++    out.push(("sky.glow_wide_g", ParamValue::F32(g.wide_g)));
++    out.push(("sky.low_height", ParamValue::F32(g.low_height)));
++    out.push(("sky.low_tint", ParamValue::Color(g.low_tint)));
+     out.push(("sky.discs", ParamValue::Bool(d.on)));
+     out.push(("sky.moon", ParamValue::Bool(d.moon)));
+     out.push(("sky.disc_size", ParamValue::F32(d.sun_size)));
+@@ -334,6 +375,7 @@ fn params_of(s: &SkyParams, d: &SkyDiscs) -> Vec<(&'static str, ParamValue)> {
+     out.push(("sky.disc_glow_tint_red", ParamValue::F32(d.glow_tint[0])));
+     out.push(("sky.disc_glow_tint_green", ParamValue::F32(d.glow_tint[1])));
+     out.push(("sky.disc_glow_tint_blue", ParamValue::F32(d.glow_tint[2])));
++    out.push(("sky.disc_glow_tint_reach", ParamValue::F32(d.glow_tint_reach)));
+     out.push(("sky.moon_size", ParamValue::F32(d.moon_size)));
+     out.push(("sky.moon_bright", ParamValue::F32(d.moon_bright)));
+     out.push(("sky.moon_earthshine", ParamValue::F32(d.earthshine)));
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/sunmoon.rs b/examples/proc-field/kits/evani-kit-proc-field/src/sunmoon.rs
+index 710cac9ac6d4805c868406fbbcbe528aa3573165..ab37f6c8f057b70d7eb926372649e4de238451cf 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/sunmoon.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/sunmoon.rs
+@@ -134,8 +134,20 @@ const VOXEL_MOON_AZ: f32 = -18.52;
+ const VOXEL_MOON_EL: f32 = 24.83;
+ /// The thin featureless strip under the Voxel sky: a flat warm near-black
+ /// (the reference's 23, 15, 17 of 255), on the look's dirt material under
+-/// the dusk's dim light (0.56, 0.45, 0.42 shows 23, 15, 18).
+-const VOXEL_GROUND: [f32; 3] = [0.56, 0.45, 0.42];
++/// the dusk's dim light (round 4, under the haze below: 1.0, 0.95, 1.22
++/// shows 26, 17, 19; round 3's 0.56, 0.45, 0.42 showed 23, 15, 18 under
++/// the old haze).
++const VOXEL_GROUND: [f32; 3] = [1.0, 0.95, 1.22];
++/// Round 4: the strip runs straight up to the skyline. The ground plane
++/// ends 450 m out, a fifth of a degree under the horizon, and the dome's
++/// own colour below the horizon showed there as a 6 pixel brown band
++/// (76, 39, 21) between the sky and the strip. Under the Voxel staging the
++/// dome is left open below the horizon (`sky.open_below`) and the distance
++/// haze, which shows there and veils the far strip, is the strip's own
++/// near-black, so the strip reaches the skyline as one flat colour (this
++/// haze shows 26, 18, 20 there and the strip below it 26, 17, 19: the
++/// reference's 26, 16, 17).
++const VOXEL_HAZE: [f32; 3] = [0.038, 0.026, 0.029];
+ 
+ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+     let view = kit.param_f32(
+@@ -262,6 +274,8 @@ fn set_style(reg: &mut ParamRegistry, voxel: bool) {
+         set(reg, name, f(v));
+     }
+     let _ = if voxel { sunmoon::apply_voxel(reg) } else { sunmoon::apply_photoreal(reg) };
++    set(reg, "sky.open_below", ParamValue::Bool(voxel));
++    set(reg, "kit.proc_field.sunmoon_haze", ParamValue::Color(if voxel { VOXEL_HAZE } else { HAZE }));
+ }
+ 
+ pub fn draw(world: &mut World) {

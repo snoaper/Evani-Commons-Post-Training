@@ -1,0 +1,1248 @@
+diff --git a/crates/evani-procedural-lib/src/concrete_road.rs b/crates/evani-procedural-lib/src/concrete_road.rs
+index 0b4655fbd37d68e876cbf70e66d3ecbd89308a9c..8308ab78cb9e6eec1389655b9ad8da7fa905e1c3 100644
+--- a/crates/evani-procedural-lib/src/concrete_road.rs
++++ b/crates/evani-procedural-lib/src/concrete_road.rs
+@@ -1,38 +1,51 @@
+ //! Concrete roads, Gothic Hand-Drawn (roads-concrete-roads; Evani.commons
+ //! column 150): a jointed concrete road as its reference draws one, seen by
+ //! a player standing on it. The road runs straight from its near end and
+-//! then bends gently to the right. Its carriageway is two lanes of cast
+-//! slabs (a sawn joint across every `slab` metres and one down the middle),
+-//! each slab its own top with a pale worn arris round it, standing over a
+-//! dark joint bed so every joint is a real groove that reads as an ink
+-//! line. The slabs' mottle is geometry too: each top is cut along the
+-//! contours of a seeded field into four flat tones (damp stain, dark,
+-//! mid, pale), streaked along the road, darker along the joints and
+-//! shifted a little from slab to slab as separate pours are. Cracks
+-//! (corner breaks, wandering edge cracks with a branch, a few across a
+-//! whole slab) are thin dark strips on the tops.
++//! then swings to the right. Its carriageway is two lanes of cast slabs (a
++//! sawn joint across every `slab` metres and one down the middle), each
++//! slab its own top over a dark joint bed, so every joint is a real, narrow
++//! groove that reads as a thin ink line.
+ //!
+-//! Either side: a shallow, damp gutter with cast drain gratings (a dark
+-//! pit under raised bars in a frame), a kerb of separate chamfered stones
+-//! (pale tops over dark faces, each a little off level), and a verge: a
+-//! bank rising from the kerb (higher on the left) in two dark tones, with
+-//! tufts of long grass in dark, mid and pale blades thickest along the
+-//! kerb, faceted boulders with pale tops, pale bell flowers and fallen
+-//! leaves blown onto the road. `verge` 0 leaves the road, gutters and kerbs
+-//! alone (a road laid through a town).
++//! The concrete is painted, not cut into flat patches (round 2): the tops
++//! wear the catalogue's cast concrete (aged and exposed: tone drifts,
++//! stains, aggregate, pores and sand grain from the recipe stage), in the
++//! road's own cold tone, and each top is shared out along the contours of
++//! a seeded field into three washes of it: a damp one (darker, with a wet
++//! sheen and standing water), the plain one and a pale, dry, worn one. The
++//! damp gathers along the joints and towards the gutters. On the tops, as
++//! pen work: pits and pale flecks (small marks, a centimetre or two),
++//! cracks (corner breaks, wandering edge cracks with a branch, a few across
++//! a whole slab) and short hatching in the damp.
+ //!
+-//! The style is in the shapes and the tones: flat two-tone faces (a pale
+-//! top over a dark side), dark ink grooves and strips, and a cold
+-//! blue-grey palette taken from the one `color`.
++//! Either side: a shallow gutter, wet and holding puddles, with cast drain
++//! gratings every 11 m (a dark pit under raised bars in a frame), a kerb of
++//! separate stones over a dark bed (so every gap is an ink line), their
++//! arrises chamfered and here and there chipped, their faces hatched, and a
++//! verge: a bank rising from the kerb (higher on the left), tufts of grass
++//! of every height, some blades bent over, thickest along the kerb, big
++//! dark boulders by the kerb and smaller ones behind, mounds of pale
++//! five-lobed ivy leaves, pale bell flowers, fallen leaves blown onto the
++//! road, and the road's own stonework: a shrine pier and a balustrade on
++//! the right, a ruined wall and its piers on the left, bollards further
++//! on. `verge` 0 leaves the road, gutters and kerbs alone (a road laid
++//! through a town).
++//!
++//! The style is in the shapes and the tones: dark ink grooves, strips and
++//! marks, pale tops over dark sides, and a cold blue-grey palette taken
++//! from the one `color`. In a game without the recipe stage the painted
++//! parts draw flat in their tones, as every surfaced part does.
+ //!
+ //! Written fresh for Evani.Dev. The cross-section carried along a line in
+ //! its own frames is the usual road-tool idea (three.js ExtrudeGeometry,
+ //! spline road generators); the joints follow how jointed plain concrete
+ //! pavement is laid (a sawn transverse joint every 4.5 to 5 m, a
+ //! longitudinal joint between lanes) and its cracks how such slabs fail
+-//! (corner breaks, transverse cracks).
++//! (corner breaks, transverse cracks); the wet follows the usual puddle
++//! idea (darker and glossier where damp, standing water only on level
++//! ground).
+ 
+ use evani_procedural::geo::{self, Mesh, MeshBuilder, merge, normalize};
++use evani_procedural::surface::{self, Surface, presets};
+ use evani_procedural::{Output, Part, Values, detail, noise, shapes as sh};
+ 
+ type V3 = [f32; 3];
+@@ -43,42 +56,56 @@ type P2 = [f32; 2];
+ pub const WIDTH: f32 = 7.0;
+ pub const LENGTH: f32 = 90.0;
+ pub const SLAB: f32 = 5.0;
+-pub const CURVE: f32 = 26.0;
++pub const CURVE: f32 = 28.0;
+ pub const VERGE: f32 = 6.0;
+ /// The concrete's mid tone (linear): a cold blue-grey.
+ pub const COLOR: V3 = [0.118, 0.128, 0.16];
++/// A painted part's tone as its material's own colour: the flat parts'
++/// tones are multiplied by the look's stone (about 0.4), a painted part's
++/// colour is drawn as it is.
++const PAINT: f32 = 0.27;
+ /// The ink of the joints, cracks and pits (linear).
+ const INK: V3 = [0.008, 0.009, 0.014];
+-/// The verge's two ground tones and the grass's three (linear).
++/// The verge's soil (and the dark of its turf's second tone) and the
++/// grass's three tones (linear).
+ const EARTH: [V3; 2] = [[0.024, 0.027, 0.036], [0.042, 0.046, 0.06]];
+ const GRASS: [V3; 3] = [[0.02, 0.023, 0.031], [0.075, 0.083, 0.105], [0.2, 0.218, 0.26]];
+-/// The bell flowers' pale blue and the fallen leaves' pale grey (linear).
++/// The bell flowers' pale blue, the fallen leaves' pale grey and the ivy's
++/// two tones (linear).
+ const BELL: V3 = [0.2, 0.47, 1.0];
+ const LEAF: V3 = [0.33, 0.35, 0.4];
++const IVY: [V3; 2] = [[0.36, 0.385, 0.45], [0.15, 0.165, 0.2]];
+ /// The slab tops' height over the ground (the highest: each slab has
+-/// settled up to `FAULT` lower, so a joint shows the next slab's dark edge),
+-/// the joints' width and depth, the worn arris round each slab and the
+-/// tops' grid at High (m).
++/// settled up to `FAULT` lower), the joints' widths (across the road, and
++/// the one down its middle) and depth, and the tops' grid at High (m).
+ pub const TOP: f32 = 0.14;
+-const FAULT: f32 = 0.022;
+-const JOINT: f32 = 0.06;
+-const JOINT_DEEP: f32 = 0.03;
+-const ARRIS: f32 = 0.016;
+-const CELL: f32 = 0.24;
++const FAULT: f32 = 0.006;
++const JOINT: f32 = 0.045;
++const JOINT_MID: f32 = 0.018;
++const JOINT_DEEP: f32 = 0.012;
++const CELL: f32 = 0.3;
+ /// The gutter's width and dip, and the kerb's width, upstand and stone
+ /// length (m).
+-const GUTTER: f32 = 0.34;
++const GUTTER: f32 = 0.4;
+ const DIP: f32 = 0.05;
+-const KERB: f32 = 0.26;
+-const KERB_UP: f32 = 0.15;
++const KERB: f32 = 0.3;
++const KERB_UP: f32 = 0.17;
+ const KERB_LEN: f32 = 0.92;
+ /// The share of the road's length that runs straight before the bend.
+-pub const STRAIGHT: f32 = 0.28;
+-/// The tones' edges on the mottle field: under the first a damp stain,
+-/// then dark, mid and, over the last, pale.
+-const EDGES: [f32; 3] = [-0.5, -0.14, 0.3];
++pub const STRAIGHT: f32 = 0.3;
++/// The washes' edges on the mottle field: under the first the damp wash,
++/// then the plain one and, over the last, the pale dry one.
++const EDGES: [f32; 2] = [-0.39, 0.0];
+ const UP: V3 = [0.0, 1.0, 0.0];
+ 
++/// How far the line has swung to the right, as a share of `curve`, `k` of
++/// the way round the bend (0 where the straight ends, 1 at the far end):
++/// it turns in over the first quarter and then nearly holds its heading.
++pub fn bend(k: f32) -> f32 {
++    let k = k.max(0.0);
++    k * k / (k + 0.25) * 1.25
++}
++
+ fn lerp(a: f32, b: f32, t: f32) -> f32 {
+     a + (b - a) * t
+ }
+@@ -109,12 +136,12 @@ struct Line {
+ 
+ impl Line {
+     /// Along x, centred on the origin, straight for [`STRAIGHT`] of its
+-    /// length and then swinging `curve` metres to the right (+z).
++    /// length and then swinging `curve` metres to the right (+z), as
++    /// [`bend`] shapes it.
+     fn new(length: f32, curve: f32) -> Self {
+         let n = ((length / 0.5).ceil() as usize).clamp(8, 400);
+         let pos = |t: f32| {
+-            let k = ((t - STRAIGHT) / (1.0 - STRAIGHT)).max(0.0);
+-            [(t - 0.5) * length, curve * k * k]
++            [(t - 0.5) * length, curve * bend((t - STRAIGHT) / (1.0 - STRAIGHT))]
+         };
+         let (mut s, mut p, mut r) = (Vec::with_capacity(n + 1), Vec::<P2>::with_capacity(n + 1), Vec::with_capacity(n + 1));
+         let mut run = 0.0;
+@@ -228,58 +255,58 @@ fn cut(poly: &[(P2, f32)], t: f32, over: bool) -> Vec<(P2, f32)> {
+     out
+ }
+ 
+-/// The tone a field value falls in.
++/// The wash a field value falls in.
+ fn tone(f: f32) -> usize {
+     EDGES.iter().filter(|e| f >= **e).count()
+ }
+ 
+-/// One slab: where it lies (along, across), its top's height and its place
+-/// in the grid.
++/// One slab: where it lies (along, across), its top's height, its place in
++/// the grid and the road's half width (the damp gathers towards the
++/// gutters).
+ #[derive(Clone, Copy)]
+ struct Slab {
+     s: P2,
+     x: P2,
+     y: f32,
+     id: u32,
++    half: f32,
+ }
+ 
+-/// The slabs' mottle at a point of slab `k`: broad patches streaked along
+-/// the road, a finer breakup, the slab's own shift and the damp along its
+-/// joints.
++/// The slabs' mottle at a point of slab `k`: patches streaked along the
++/// road with ragged outlines, the slab's own shift, and the damp along its
++/// joints and towards the gutter.
+ fn mottle(s: f32, x: f32, k: &Slab, seed: u32) -> f32 {
+     // Bent a little first, so the patches' outlines wander as drawn ones do.
+     let (ws, wx) = (s + 0.7 * noise::fbm(s * 0.45, x * 0.45, seed ^ 0x77e1, 2, 2.0, 0.5), x + 0.5 * noise::fbm(s * 0.45 + 13.0, x * 0.45 - 7.0, seed ^ 0x1b3d, 2, 2.0, 0.5));
+-    let broad = noise::fbm(ws * 0.2, wx * 0.5, seed ^ 0x51ab, 3, 2.0, 0.5);
+-    let fine = noise::fbm(ws * 0.8 + 31.0, wx * 1.3, seed ^ 0x9e37, 2, 1.9, 0.5);
++    let broad = noise::fbm(ws * 0.3, wx * 0.62, seed ^ 0x51ab, 3, 2.0, 0.5);
++    let fine = noise::fbm(ws * 0.9 + 31.0, wx * 1.2, seed ^ 0x9e37, 2, 2.0, 0.5);
+     let edge = (s - k.s[0]).min(k.s[1] - s).min(x - k.x[0]).min(k.x[1] - x).max(0.0);
+-    let damp = (-edge / 0.2).exp() * (0.2 + 0.5 * noise::value2(s * 0.8, x * 0.8, seed ^ 0x2f1));
+-    broad * 1.5 + fine * 1.05 + sh::range(seed, k.id, 11, -0.22, 0.22) - damp
++    let damp = (-edge / 0.16).exp() * (0.15 + 0.5 * noise::value2(s * 0.8, x * 0.8, seed ^ 0x2f1));
++    let gutter = (-(k.half - x.abs()).max(0.0) / 0.55).exp() * (0.25 + 0.5 * noise::value2(s * 0.5, x * 0.9, seed ^ 0x6c5));
++    broad * 1.6 + fine * 0.55 + sh::range(seed, k.id, 11, -0.2, 0.2) - damp - gutter
+ }
+ 
+-/// A slab's top, cut into its tones, its worn arris and its dark sides
+-/// down into the joints.
+-fn slab_top(line: &Line, k: &Slab, seed: u32, cell: f32, tones: &mut [MeshBuilder; 4], arris: &mut MeshBuilder, sides: &mut MeshBuilder) {
+-    let (s0, s1, x0, x1) = (k.s[0] + ARRIS, k.s[1] - ARRIS, k.x[0] + ARRIS, k.x[1] - ARRIS);
++/// A slab's top, shared out into its washes, and its dark sides down into
++/// the joints.
++fn slab_top(line: &Line, k: &Slab, seed: u32, cell: f32, tones: &mut [MeshBuilder; 3], sides: &mut MeshBuilder) {
++    let (s0, s1, x0, x1) = (k.s[0], k.s[1], k.x[0], k.x[1]);
+     if s1 <= s0 || x1 <= x0 {
+         return;
+     }
+-    // The arris: a narrow chamfer down to the joint on all four sides.
+-    let (lo, hi, bed) = (k.y - 0.008, k.y, TOP - FAULT - JOINT_DEEP);
+-    let outer = [[k.s[0], k.x[0]], [k.s[1], k.x[0]], [k.s[1], k.x[1]], [k.s[0], k.x[1]]];
+-    let inner = [[s0, x0], [s1, x0], [s1, x1], [s0, x1]];
++    let bed = TOP - FAULT - JOINT_DEEP;
++    let outer = [[s0, x0], [s1, x0], [s1, x1], [s0, x1]];
+     let mid = line.at((s0 + s1) * 0.5, (x0 + x1) * 0.5, k.y - 1.0);
+     for i in 0..4 {
+         let j = (i + 1) % 4;
+-        // Along the road the chamfer follows the line in short steps.
++        // Along the road the side follows the line in short steps.
+         let steps = if i % 2 == 0 { ((s1 - s0) / 1.0).ceil().max(1.0) as usize } else { 1 };
+         for q in 0..steps {
+             let (t0, t1) = (q as f32 / steps as f32, (q + 1) as f32 / steps as f32);
+-            let at = |c: &[P2; 4], t: f32, y: f32| line.at(lerp(c[i][0], c[j][0], t), lerp(c[i][1], c[j][1], t), y);
+-            face(arris, &[at(&outer, t0, lo), at(&outer, t1, lo), at(&inner, t1, hi), at(&inner, t0, hi)], mid);
+-            face(sides, &[at(&outer, t0, bed), at(&outer, t1, bed), at(&outer, t1, lo), at(&outer, t0, lo)], mid);
++            let at = |t: f32, y: f32| line.at(lerp(outer[i][0], outer[j][0], t), lerp(outer[i][1], outer[j][1], t), y);
++            face(sides, &[at(t0, bed), at(t1, bed), at(t1, k.y), at(t0, k.y)], mid);
+         }
+     }
+-    // The top: a grid, each cell cut along the tones' edges.
++    // The top: a grid, each cell cut along the washes' edges.
+     let (ns, nx) = (((s1 - s0) / cell).ceil().max(1.0) as usize, ((x1 - x0) / cell).ceil().max(1.0) as usize);
+     let node = |i: usize, j: usize| {
+         let (s, x) = (lerp(s0, s1, i as f32 / ns as f32), lerp(x0, x1, j as f32 / nx as f32));
+@@ -292,7 +319,7 @@ fn slab_top(line: &Line, k: &Slab, seed: u32, cell: f32, tones: &mut [MeshBuilde
+         flat(b, &pts);
+     };
+     for i in 0..ns {
+-        // Cells of one tone side by side across the slab are one face (a
++        // Cells of one wash side by side across the slab are one face (a
+         // point across the road is straight between its neighbours, so
+         // the faces still meet exactly).
+         let mut run: Option<(usize, usize)> = None;
+@@ -315,7 +342,7 @@ fn slab_top(line: &Line, k: &Slab, seed: u32, cell: f32, tones: &mut [MeshBuilde
+                 }
+                 continue;
+             }
+-            // A cell the tones' edges cross: each tone's share of it, cut
++            // A cell the washes' edges cross: each wash's share of it, cut
+             // where the edges cross the cell's sides.
+             for (n, b) in tones.iter_mut().enumerate() {
+                 let mut poly = q.to_vec();
+@@ -358,11 +385,18 @@ fn crack(b: &mut MeshBuilder, line: &Line, pts: &[P2], top: f32, w: f32, pinch:
+     }
+ }
+ 
++/// A pen mark on a slab's top: a tick `r` across at (along, across),
++/// turned by `turn` and drawn out `long` times one way.
++fn speck(b: &mut MeshBuilder, line: &Line, at: P2, y: f32, r: f32, turn: f32, long: f32) {
++    let p = |a: f32, k: f32| line.at(at[0] + (turn + a).cos() * r * k, at[1] + (turn + a).sin() * r * k, y);
++    flat(b, &[p(0.0, long), p(2.6, 0.6), p(3.7, 0.6)]);
++}
++
+ /// A slab's cracks: a corner break, wandering edge cracks (one may
+ /// branch), now and then one across the whole slab.
+ fn cracks(b: &mut MeshBuilder, line: &Line, k: &Slab, seed: u32) {
+     let r = |n: u32, a: f32, c: f32| sh::range(seed ^ 0xc4a7, k.id, n, a, c);
+-    let (s0, s1, x0, x1) = (k.s[0] + ARRIS, k.s[1] - ARRIS, k.x[0] + ARRIS, k.x[1] - ARRIS);
++    let (s0, s1, x0, x1) = (k.s[0] + 0.01, k.s[1] - 0.01, k.x[0] + 0.01, k.x[1] - 0.01);
+     let inside = |p: P2| p[0] >= s0 && p[0] <= s1 && p[1] >= x0 && p[1] <= x1;
+     let clamp = |p: P2| [p[0].clamp(s0, s1), p[1].clamp(x0, x1)];
+     // A corner break: from one edge round a corner to the next edge.
+@@ -378,10 +412,10 @@ fn cracks(b: &mut MeshBuilder, line: &Line, k: &Slab, seed: u32) {
+                 clamp([cs + ds * (a * (1.0 - t) + bow * a + jit), cx + dx * (c * t + bow * c + jit)])
+             })
+             .collect();
+-        crack(b, line, &pts, k.y, 0.022, true);
++        crack(b, line, &pts, k.y, 0.013, true);
+     }
+     // Wandering cracks in from an edge.
+-    let walks = if r(6, 0.0, 1.0) < 0.62 { 1 + u32::from(r(7, 0.0, 1.0) < 0.3) } else { 0 };
++    let walks = if r(6, 0.0, 1.0) < 0.7 { 1 + u32::from(r(7, 0.0, 1.0) < 0.35) } else { 0 };
+     for w in 0..walks {
+         let o = 40 + w * 60;
+         let along_edge = r(o, 0.0, 1.0) < 0.6;
+@@ -420,8 +454,8 @@ fn cracks(b: &mut MeshBuilder, line: &Line, k: &Slab, seed: u32) {
+                 }
+             }
+         }
+-        crack(b, line, &pts, k.y, 0.026, false);
+-        crack(b, line, &branch, k.y, 0.015, false);
++        crack(b, line, &pts, k.y, 0.015, false);
++        crack(b, line, &branch, k.y, 0.009, false);
+     }
+     // A crack across the whole slab.
+     if r(8, 0.0, 1.0) < 0.13 {
+@@ -432,7 +466,7 @@ fn cracks(b: &mut MeshBuilder, line: &Line, k: &Slab, seed: u32) {
+                 clamp([lerp(s0, s1, at) + r(100 + i, -0.07, 0.07) + (t - 0.5) * r(10, -0.8, 0.8), lerp(x0, x1, t)])
+             })
+             .collect();
+-        crack(b, line, &pts, k.y, 0.02, true);
++        crack(b, line, &pts, k.y, 0.012, true);
+     }
+ }
+ 
+@@ -469,14 +503,19 @@ fn bank(s: f32, u: f32, side: f32, width: f32, seed: u32) -> f32 {
+     TOP - DIP + KERB_UP - 0.04 + rise * t * t * (3.0 - 2.0 * t) * (0.75 + 1.1 * n).max(0.2) + 0.1 * lump * (u / 0.6).min(1.0)
+ }
+ 
+-/// What stands on one verge: its ground in two tones, the grass in three,
+-/// the boulders' sides and tops, the bell flowers.
++/// What stands on the verges: their ground in two tones, the grass in
++/// three, the boulders' sides and tops, the ivy's leaves in two tones, the
++/// bell flowers, the pen strokes at the bank's foot, and the stonework's
++/// bodies and caps.
+ #[derive(Default)]
+ struct Verge {
+     earth: [Mesh; 2],
+     grass: [MeshBuilder; 3],
+     rock: [Mesh; 2],
++    ivy: [MeshBuilder; 2],
+     bells: MeshBuilder,
++    ink: MeshBuilder,
++    stone: [MeshBuilder; 2],
+ }
+ 
+ /// A grass blade: one triangle from a narrow foot to a leaning tip, seen
+@@ -493,9 +532,78 @@ fn blade(b: &mut MeshBuilder, foot: V3, yaw: f32, w: f32, h: f32, lean: f32) {
+     b.tri(a, a + 2, a + 1);
+ }
+ 
++/// A grass blade bent over: up to a knee, then out and down to its tip.
++fn arched(b: &mut MeshBuilder, foot: V3, yaw: f32, w: f32, h: f32, lean: f32) {
++    let (c, s) = (yaw.cos(), yaw.sin());
++    let knee = [foot[0] + s * lean * 0.35, foot[1] + h, foot[2] + c * lean * 0.35];
++    blade(b, foot, yaw, w, h, lean * 0.35);
++    let tip = [foot[0] + s * lean * 1.25, foot[1] + h * 0.62, foot[2] + c * lean * 1.25];
++    let back = [foot[0] + s * lean * 0.2, foot[1] + h * 0.8, foot[2] + c * lean * 0.2];
++    let n = normalize([s * 0.4, 1.6, c * 0.4]);
++    let a = b.vertex([back[0] - c * w * 0.45, back[1], back[2] + s * w * 0.45], n);
++    b.vertex(knee, n);
++    b.vertex(tip, n);
++    b.tri(a, a + 1, a + 2);
++    b.tri(a, a + 2, a + 1);
++}
++
++/// A box on the road's frame: centred `s` along and `x` across, `hs` and
++/// `hx` its half sizes, from `y0` up to `y1`. Its top goes to `top`, its
++/// four sides to `body`.
++#[allow(clippy::too_many_arguments)]
++fn boxed(line: &Line, s: f32, x: f32, hs: f32, hx: f32, y0: f32, y1: f32, top: &mut MeshBuilder, body: &mut MeshBuilder) {
++    let c = |y: f32| [line.at(s - hs, x - hx, y), line.at(s + hs, x - hx, y), line.at(s + hs, x + hx, y), line.at(s - hs, x + hx, y)];
++    let (lo, hi) = (c(y0), c(y1));
++    let mid = line.at(s, x, (y0 + y1) * 0.5);
++    for i in 0..4 {
++        let j = (i + 1) % 4;
++        face(body, &[lo[i], lo[j], hi[j], hi[i]], mid);
++    }
++    face(top, &hi, mid);
++}
++
++/// A pier: a square shaft `w` across and `h` tall from `y0`, under a
++/// capstone and a pointed cap `spire` tall (0: a broken top, no cap).
++#[allow(clippy::too_many_arguments)]
++fn pier(line: &Line, s: f32, x: f32, w: f32, y0: f32, h: f32, spire: f32, cap: &mut MeshBuilder, body: &mut MeshBuilder) {
++    let hw = w * 0.5;
++    if spire <= 0.0 {
++        boxed(line, s, x, hw, hw, y0, y0 + h, cap, body);
++        return;
++    }
++    let mut under = MeshBuilder::new();
++    boxed(line, s, x, hw, hw, y0, y0 + h, &mut under, body);
++    let (cw, ct) = (hw + 0.04, y0 + h + 0.07);
++    let mut top = MeshBuilder::new();
++    boxed(line, s, x, cw, cw, y0 + h, ct, &mut top, cap);
++    let base = [line.at(s - cw, x - cw, ct), line.at(s + cw, x - cw, ct), line.at(s + cw, x + cw, ct), line.at(s - cw, x + cw, ct)];
++    let (tip, mid) = (line.at(s, x, ct + spire), line.at(s, x, ct));
++    for i in 0..4 {
++        face(cap, &[base[i], base[(i + 1) % 4], tip], mid);
++    }
++}
++
++/// An ivy leaf: five lobes round its stalk's end at `at`, `size` to its
++/// longest tip, lying in the plane that faces `n`, its mid lobe along
++/// `ax` (in that plane).
++fn ivy_leaf(b: &mut MeshBuilder, at: V3, n: V3, ax: V3, size: f32) {
++    const RIM: [P2; 11] = [[-160.0, 0.5], [-128.0, 0.74], [-98.0, 0.56], [-64.0, 0.92], [-32.0, 0.64], [0.0, 1.08], [32.0, 0.64], [64.0, 0.92], [98.0, 0.56], [128.0, 0.74], [160.0, 0.5]];
++    let bx = cross(n, ax);
++    let base = b.vertex(at, n);
++    for p in RIM {
++        let (a, r) = (p[0].to_radians(), p[1] * size);
++        let (c, s) = (a.cos() * r, a.sin() * r);
++        b.vertex([at[0] + ax[0] * c + bx[0] * s, at[1] + ax[1] * c + bx[1] * s, at[2] + ax[2] * c + bx[2] * s], n);
++    }
++    for i in 1..=RIM.len() as u32 {
++        b.tri(base, base + i, base + 1 + i % RIM.len() as u32);
++    }
++}
++
+ fn verge(line: &Line, side: f32, from: f32, width: f32, d: f32, seed: u32, out: &mut Verge) {
+     let total = line.total();
+     let seed = seed ^ if side < 0.0 { 0x1e57 } else { 0x7a11 };
++    let ground = |s: f32, u: f32| bank(s, u, side, width, seed);
+     // The ground: a grid finer towards the kerb.
+     let us: Vec<f32> = [0.0, 0.04, 0.1, 0.19, 0.3, 0.44, 0.62, 0.8, 1.0].iter().map(|t| t * width).collect();
+     let n = (total / (1.0 / d.max(0.25))).ceil().max(1.0) as usize;
+@@ -503,7 +611,7 @@ fn verge(line: &Line, side: f32, from: f32, width: f32, d: f32, seed: u32, out:
+     for i in 0..=n {
+         let s = total * i as f32 / n as f32;
+         for u in &us {
+-            b.vertex(line.at(s, side * (from + u), bank(s, *u, side, width, seed)), UP);
++            b.vertex(line.at(s, side * (from + u), ground(s, *u)), UP);
+         }
+     }
+     let w = us.len() as u32;
+@@ -513,55 +621,106 @@ fn verge(line: &Line, side: f32, from: f32, width: f32, d: f32, seed: u32, out:
+             b.quad(a, a + 1, a + w + 1, a + w);
+         }
+     }
+-    let mut ground = b.finish();
+-    sh::fix_winding(&mut ground);
+-    geo::smooth_normals(&mut ground);
+-    let split = detail::split_by(&ground, 2, |c, _| usize::from(noise::fbm(c[0] * 0.5, c[2] * 0.5, seed ^ 0x3d, 3, 2.0, 0.5) > 0.05));
++    let mut land = b.finish();
++    sh::fix_winding(&mut land);
++    geo::smooth_normals(&mut land);
++    let split = detail::split_by(&land, 2, |c, _| usize::from(noise::fbm(c[0] * 0.5, c[2] * 0.5, seed ^ 0x3d, 3, 2.0, 0.5) > 0.05));
+     for (m, part) in out.earth.iter_mut().zip(&split) {
+         merge(m, part);
+     }
+-    // Tufts of long grass, thickest and longest along the kerb.
+-    let tufts = (total * width * 2.0 * d) as u32;
++    // Pen strokes at the bank's foot, in the kerb's shade.
++    for i in 0..(total * 1.3 * d) as u32 {
++        let r = |k: u32, a: f32, c: f32| sh::range(seed ^ 0x57a0, i, k, a, c);
++        let (s, u, l) = (r(1, 0.2, total - 0.2), r(2, 0.03, 0.5), r(3, 0.08, 0.2));
++        let (u1, w) = (u + l * 0.8, 0.012);
++        let (y0, y1) = (ground(s, u) + 0.012, ground(s + l * 0.6, u1) + 0.012);
++        flat(&mut out.ink, &[line.at(s, side * (from + u), y0), line.at(s + w, side * (from + u), y0), line.at(s + l * 0.6 + w, side * (from + u1), y1), line.at(s + l * 0.6, side * (from + u1), y1)]);
++    }
++    // Tufts of grass, thickest and longest along the kerb, each its own
++    // height and blown its own way; some blades bend right over.
++    let tufts = (total * width * d) as u32;
+     for i in 0..tufts {
+         let r = |k: u32, a: f32, c: f32| sh::range(seed, i, k, a, c);
+         let (s, t) = (r(1, 0.0, total), r(2, 0.0, 1.0));
+-        let u = width * t * t * t;
+-        let near = 1.0 - (u / 1.0).min(1.0);
+-        let foot = line.at(s, side * (from + u), bank(s, u, side, width, seed) - 0.02);
+-        let tall = r(3, 0.16, 0.36) + near * r(4, 0.1, 0.36);
+-        let blades = 5 + ((r(5, 0.0, 2.0) + near * 2.5) as u32);
++        let u = width * t * t * t.sqrt();
++        let near = 1.0 - (u / 1.2).min(1.0);
++        let foot = line.at(s, side * (from + u), ground(s, u) - 0.02);
++        let tall = r(3, 0.08, 0.3) + near * r(4, 0.04, 0.4) + if r(8, 0.0, 1.0) < 0.12 { r(9, 0.2, 0.4) } else { 0.0 };
++        let (wind, blown) = (r(10, 0.0, sh::TAU), r(11, 0.0, 0.7));
++        let blades = 4 + ((r(5, 0.0, 3.0) + near * 3.0) as u32);
+         for k in 0..blades {
+             let q = |j: u32, a: f32, c: f32| sh::range(seed ^ 0x6b, i * 16 + k, j, a, c);
+-            let yaw = q(1, 0.0, sh::TAU);
+-            let h = tall * q(2, 0.6, 1.15);
+-            let at = [foot[0] + q(3, -0.09, 0.09), foot[1], foot[2] + q(4, -0.09, 0.09)];
++            let own = q(1, 0.0, sh::TAU);
++            let yaw = own + (wind - own) * blown;
++            let h = tall * q(2, 0.4, 1.2);
++            let at = [foot[0] + q(3, -0.1, 0.1), foot[1], foot[2] + q(4, -0.1, 0.1)];
+             let which = q(5, 0.0, 1.0);
+-            let g = if which < 0.34 { 0 } else if which < 0.8 { 1 } else { 2 };
+-            blade(&mut out.grass[g], at, yaw, q(6, 0.012, 0.028), h, h * q(7, 0.2, 0.85));
++            let g = if which < 0.1 { 0 } else if which < 0.65 { 1 } else { 2 };
++            let (w, lean) = (q(6, 0.012, 0.035), h * q(7, 0.1, 1.1));
++            if q(8, 0.0, 1.0) < 0.45 {
++                arched(&mut out.grass[g], at, yaw, w, h, lean.max(h * 0.5));
++            } else {
++                blade(&mut out.grass[g], at, yaw, w, h, lean);
++            }
+         }
+     }
+-    // Boulders sunk into the bank, their upward faces pale.
+-    let rocks = (total / 8.0).ceil() as u32;
++    // The stonework's stretch (the balustrade on the right, the ruined
++    // wall on the left): boulders keep behind it.
++    let works = (16.0, 39.0);
++    // Boulders sunk into the bank, their upward faces pale: big ones by
++    // the kerb, smaller ones behind.
++    let rocks = (total / 5.5).ceil() as u32;
+     for i in 0..rocks {
+         let r = |k: u32, a: f32, c: f32| sh::range(seed ^ 0x40c, i, k, a, c);
+-        let (s, u, size) = (r(1, 0.0, total), r(2, 0.7, (width * 0.75).max(0.8)), r(3, 0.5, 1.7));
+-        if u + size * 0.5 > width {
++        let big = r(7, 0.0, 1.0) < 0.5;
++        let size = if big { r(3, 1.1, 2.3) } else { r(3, 0.45, 1.0) };
++        let s = (i as f32 + r(1, 0.1, 0.9)) / rocks as f32 * total;
++        let mut u = if big { size * 0.5 + r(2, 0.2, 1.5) } else { r(2, 0.5, (width * 0.8).max(0.6)) };
++        if (works.0 - 1.5..works.1 + 1.5).contains(&s) {
++            u += 1.1;
++        }
++        if u + size * 0.45 > width {
+             continue;
+         }
+-        let m = sh::rock([size, size * r(4, 0.45, 0.7), size * r(5, 0.7, 1.0)], seed.wrapping_add(i * 31), 0.7, true);
+-        let at = line.at(s, side * (from + u), bank(s, u, side, width, seed) - size * 0.14);
++        let mut m = sh::rock([size, size * r(4, 0.5, 0.75), size * r(5, 0.7, 1.0)], seed.wrapping_add(i * 31), 0.75, !big);
++        if big {
++            sh::flat_shade(&mut m);
++        }
++        let at = line.at(s, side * (from + u), (ground(s, u) - size * 0.16).max(0.01));
+         let placed = sh::place(&m, 1.0, r(6, 0.0, sh::TAU), 0.0, at);
+-        let split = detail::split_by(&placed, 2, |_, n| usize::from(n[1] > 0.5));
++        let split = detail::split_by(&placed, 2, |_, n| usize::from(n[1] > 0.45));
+         for (m, part) in out.rock.iter_mut().zip(&split) {
+             merge(m, part);
+         }
+     }
++    // Ivy: mounds of broad five-lobed leaves near the kerb, each leaf
++    // turned up and towards the road.
++    for i in 0..(total / 1.9 * d).ceil() as u32 {
++        let r = |k: u32, a: f32, c: f32| sh::range(seed ^ 0x1f7, i, k, a, c);
++        let (s, u, rad) = (r(1, 0.5, total - 0.5), r(2, 0.2, 2.6).min(width * 0.9), r(4, 0.2, 0.55));
++        for k in 0..5 + r(3, 0.0, 6.0) as u32 {
++            let q = |j: u32, a: f32, c: f32| sh::range(seed ^ 0x9d3, i * 16 + k, j, a, c);
++            let (a, dist) = (q(1, 0.0, sh::TAU), rad * q(2, 0.1, 1.0));
++            let (ls, lu) = (s + a.cos() * dist, (u + a.sin() * dist).max(0.06));
++            let at = line.at(ls, side * (from + lu), ground(ls, lu) + q(3, 0.06, 0.3));
++            // The plane's frame: across the slope, and up it.
++            let road = line.at(ls, 0.0, at[1]);
++            let to = normalize([road[0] - at[0], 0.0, road[2] - at[2]]);
++            let tilt = q(4, 0.3, 1.0);
++            let nrm = normalize([to[0] * tilt.sin(), tilt.cos(), to[2] * tilt.sin()]);
++            let h = [-to[2], 0.0, to[0]];
++            let e = cross(nrm, h);
++            let turn = q(5, 0.0, sh::TAU);
++            let ax = [e[0] * turn.cos() + h[0] * turn.sin(), e[1] * turn.cos() + h[1] * turn.sin(), e[2] * turn.cos() + h[2] * turn.sin()];
++            ivy_leaf(&mut out.ivy[usize::from(q(6, 0.0, 1.0) < 0.3)], at, nrm, ax, q(7, 0.14, 0.3));
++        }
++    }
+     // Bell flowers near the kerb: an arching stem and two or three bells.
+     let flowers = (total / 5.0).ceil() as u32;
+     for i in 0..flowers {
+         let r = |k: u32, a: f32, c: f32| sh::range(seed ^ 0xbe11, i, k, a, c);
+         let (s, u) = (r(1, 0.0, total), r(2, 0.15, (width * 0.4).max(0.2)));
+-        let foot = line.at(s, side * (from + u), bank(s, u, side, width, seed));
++        let foot = line.at(s, side * (from + u), ground(s, u));
+         let (yaw, h) = (r(3, 0.0, sh::TAU), r(4, 0.22, 0.4));
+         blade(&mut out.grass[1], foot, yaw, 0.008, h, h * 0.35);
+         for k in 0..2 + u32::from(r(5, 0.0, 1.0) < 0.5) {
+@@ -579,6 +738,78 @@ fn verge(line: &Line, side: f32, from: f32, width: f32, d: f32, seed: u32, out:
+             }
+         }
+     }
++    // The road's stonework, where the verge has room and the road reaches.
++    if width < 2.0 {
++        return;
++    }
++    let [cap, body] = &mut out.stone;
++    let x = |u: f32| side * (from + u);
++    let foot = |s: f32, u: f32| (ground(s, u) - 0.06).max(0.0);
++    if side > 0.0 {
++        // A shrine pier on its plinth, then a balustrade: piers every
++        // 3 m, a plinth rail, balusters and a top rail between.
++        if total > 11.0 {
++            let (s, u) = (9.6, 1.25);
++            let y = foot(s, u);
++            let mut top = MeshBuilder::new();
++            boxed(line, s, x(u), 0.36, 0.36, y, y + 0.55, &mut top, body);
++            merge(&mut cap.mesh, &top.finish());
++            pier(line, s, x(u), 0.46, y + 0.55, 1.45, 0.8, cap, body);
++        }
++        let u = 0.36;
++        let mut s = works.0 + 1.0;
++        while s + 3.0 < works.1.min(total - 1.0) {
++            let y = foot(s + 1.5, u);
++            pier(line, s, x(u), 0.3, y, 0.95, 0.22, cap, body);
++            for k in 0..2 {
++                let m = s + 0.9 + k as f32 * 1.2;
++                let mut none = MeshBuilder::new();
++                boxed(line, m, x(u), 0.6, 0.1, y, y + 0.16, &mut none, body);
++                merge(&mut body.mesh, &none.finish());
++                boxed(line, m, x(u), 0.6, 0.11, y + 0.72, y + 0.85, cap, body);
++            }
++            for k in 0..6 {
++                let mut none = MeshBuilder::new();
++                boxed(line, s + 0.5 + k as f32 * 0.4, x(u), 0.04, 0.04, y + 0.16, y + 0.72, &mut none, body);
++            }
++            s += 3.0;
++        }
++        if s < total - 1.0 && s > works.0 + 1.5 {
++            pier(line, s, x(u), 0.3, foot(s, u), 0.95, 0.22, cap, body);
++        }
++    } else {
++        // A ruined wall behind the kerb, its courses broken down to
++        // different heights, between two piers; two taller ruined piers
++        // stand behind it.
++        let u = 0.6;
++        let mut s = works.0 + 3.0;
++        let mut i = 0u32;
++        if s + 2.0 < total {
++            pier(line, s - 0.95, x(u), 0.5, foot(s - 0.95, u), 1.5, 0.32, cap, body);
++        }
++        while s + 1.3 < (works.1 - 1.0).min(total - 1.0) {
++            let h = 0.4 + 0.8 * noise::value2(i as f32 * 0.9, 3.3, seed ^ 0x3a11);
++            if sh::range(seed ^ 0x3a12, i, 1, 0.0, 1.0) > 0.14 {
++                boxed(line, s, x(u), 0.59, 0.2, foot(s, u), foot(s, u) + h, cap, body);
++            }
++            s += 1.2;
++            i += 1;
++        }
++        if s + 1.0 < total && i > 0 {
++            pier(line, s + 0.2, x(u), 0.5, foot(s + 0.2, u), 1.2, 0.0, cap, body);
++        }
++        for (ps, pu, h, spire) in [(22.5, 2.3, 2.5, 0.0), (25.3, 2.5, 3.1, 0.4)] {
++            if ps + 1.0 < total && pu + 0.5 < width {
++                pier(line, ps, x(pu), 0.6, foot(ps, pu), h, spire, cap, body);
++            }
++        }
++    }
++    // Bollards at the kerb's back, further on.
++    let mut s = 44.0 + if side < 0.0 { 0.0 } else { 4.5 };
++    while s < total - 2.0 {
++        pier(line, s, x(0.2), 0.24, foot(s, 0.2), 0.62, 0.14, cap, body);
++        s += 9.0;
++    }
+ }
+ 
+ fn done(b: MeshBuilder) -> Mesh {
+@@ -587,6 +818,27 @@ fn done(b: MeshBuilder) -> Mesh {
+     m
+ }
+ 
++/// The road's cast concrete in the tone `rgb`: the catalogue's layered
++/// concrete, aged and exposed, stained, `wet` of the way to soaked (darker
++/// and glossy; standing water gathers on it where it lies level).
++fn concrete(rgb: V3, wet: f32, seed: u32) -> Surface {
++    let s = surface::concrete_preset(presets::CONCRETE_SMOOTH, 2).tint(tint(rgb, PAINT)).number(0, 1.0).number(1, 1.0).number(2, 0.7).number(5, 0.35).number(6, 0.3).number(7, 0.5).number(8, 0.6).seed(seed).scale(2.0);
++    if wet > 0.0 { s.condition("wet", wet) } else { s }
++}
++
++/// The kerbs' and the stonework's stone in the tone `rgb`: the same
++/// concrete, rough cast (more aggregate and pores) and weathered.
++fn dressed(rgb: V3, seed: u32) -> Surface {
++    surface::concrete_preset(presets::CONCRETE_SMOOTH, 3).tint(tint(rgb, PAINT)).number(8, 0.7).seed(seed ^ 0x51).scale(1.0).condition("wet", 0.15)
++}
++
++/// The verge's ground in the tone `rgb`: the catalogue's turf (blades
++/// painted over dark soil), so the bank reads as grown over between the
++/// tufts that stand on it.
++fn turf(rgb: V3, seed: u32) -> Surface {
++    presets::GROUND_GRASS_LAWN.tint(tint(rgb, PAINT)).set_colour(2, tint(EARTH[0], PAINT)).number(5, 0.16).number(6, 0.35).seed(seed ^ 0x33).scale(1.0)
++}
++
+ pub fn make(v: &Values, seed: u32) -> Output {
+     let d = v.density().clamp(0.25, 1.0);
+     let (width, slab, vw) = (v.f("width").max(1.0), v.f("slab").max(1.0), v.f("verge").max(0.0));
+@@ -597,31 +849,36 @@ pub fn make(v: &Values, seed: u32) -> Output {
+ 
+     // The slabs: two lanes of them, a joint between and across.
+     let rows = (total / slab).round().max(1.0) as u32;
+-    let mut tones: [MeshBuilder; 4] = Default::default();
+-    let (mut arris, mut ink, mut fleck) = (MeshBuilder::new(), MeshBuilder::new(), MeshBuilder::new());
++    let mut tones: [MeshBuilder; 3] = Default::default();
++    let (mut ink, mut fleck) = (MeshBuilder::new(), MeshBuilder::new());
+     // Each slab has settled a little by itself.
+     let settled = |id: u32| TOP - sh::range(seed ^ 0x5e77, id, 1, 0.0, FAULT);
+     for i in 0..rows {
+         for j in 0..2u32 {
+             let s = [total * i as f32 / rows as f32 + JOINT * 0.5, total * (i + 1) as f32 / rows as f32 - JOINT * 0.5];
+-            let x = if j == 0 { [-hw, -JOINT * 0.5] } else { [JOINT * 0.5, hw] };
++            let x = if j == 0 { [-hw, -JOINT_MID * 0.5] } else { [JOINT_MID * 0.5, hw] };
+             let id = i * 2 + j;
+-            let k = Slab { s, x, y: settled(id), id };
+-            slab_top(&line, &k, seed, CELL / d, &mut tones, &mut arris, &mut ink);
++            let k = Slab { s, x, y: settled(id), id, half: hw };
++            slab_top(&line, &k, seed, CELL / d, &mut tones, &mut ink);
+             cracks(&mut ink, &line, &k, seed);
+-            // Pen hatching: short dark strokes, all much the same way, in the
+-            // slab's darker patches, and a few pale flecks in its palest.
+-            let (s0, s1, x0, x1) = (k.s[0] + 0.12, k.s[1] - 0.12, k.x[0] + 0.12, k.x[1] - 0.12);
+-            for q in 0..((s1 - s0) * (x1 - x0) * 5.5 * d).max(0.0) as u32 {
++            // Pen work on the top: pits (dark marks), pale flecks on the
++            // drier washes, and short hatching, all much the same way, in
++            // the damp.
++            let (s0, s1, x0, x1) = (k.s[0] + 0.05, k.s[1] - 0.05, k.x[0] + 0.05, k.x[1] - 0.05);
++            for q in 0..((s1 - s0) * (x1 - x0) * 24.0 * d).max(0.0) as u32 {
+                 let r = |n: u32, a: f32, c: f32| sh::range(seed ^ 0x4a7c, id * 4096 + q, n, a, c);
+-                let (cs, cx) = (r(1, s0, s1), r(2, x0, x1));
+-                let f = mottle(cs, cx, &k, seed);
+-                let (a, l) = (0.55 + r(3, -0.3, 0.3), r(4, 0.03, 0.085));
+-                let ends = [[cs - a.cos() * l, cx - a.sin() * l], [cs, cx], [cs + a.cos() * l, cx + a.sin() * l]];
+-                if f < EDGES[1] {
+-                    crack(&mut ink, &line, &ends, k.y, r(5, 0.008, 0.016), true);
+-                } else if f > EDGES[2] && r(6, 0.0, 1.0) < 0.6 {
+-                    crack(&mut fleck, &line, &ends, k.y, r(5, 0.01, 0.02), true);
++                let at = [r(1, s0, s1), r(2, x0, x1)];
++                let (f, pick) = (mottle(at[0], at[1], &k, seed), r(3, 0.0, 1.0));
++                if pick < 0.6 {
++                    speck(&mut ink, &line, at, k.y + 0.002, r(4, 0.006, 0.016), r(5, 0.0, sh::TAU), r(6, 1.2, 3.4));
++                } else if pick < 0.84 {
++                    if f > EDGES[0] {
++                        speck(&mut fleck, &line, at, k.y + 0.002, r(4, 0.007, 0.018), r(5, 0.0, sh::TAU), r(6, 1.2, 3.0));
++                    }
++                } else if pick > 0.9 && f < EDGES[0] {
++                    let (a, l) = (0.55 + r(5, -0.3, 0.3), r(4, 0.03, 0.08));
++                    let ends = [[at[0] - a.cos() * l, at[1] - a.sin() * l], at, [at[0] + a.cos() * l, at[1] + a.sin() * l]];
++                    crack(&mut ink, &line, &ends, k.y, r(6, 0.006, 0.012), true);
+                 }
+             }
+         }
+@@ -633,35 +890,62 @@ pub fn make(v: &Values, seed: u32) -> Output {
+     let mut gutter = Mesh::default();
+     let (mut kerb_side, mut grate) = (MeshBuilder::new(), MeshBuilder::new());
+     let mut kerb_top = [MeshBuilder::new(), MeshBuilder::new()];
++    let mut none = MeshBuilder::new();
+     let stones = (total / KERB_LEN).round().max(1.0) as u32;
+     for side in [-1.0f32, 1.0] {
+         let dip = TOP - DIP;
+-        merge(&mut gutter, &ribbon(&line, &[[side * hw, TOP - FAULT - 0.012], [side * (hw + GUTTER * 0.55), dip], [side * (hw + GUTTER + 0.01), dip + 0.008]], 1.0));
+-        // A grating every 13 m or so, the two sides out of step.
+-        let mut s = if side < 0.0 { 3.6 } else { 9.4 };
+-        while s + 0.7 < total {
+-            let (u0, u1) = (hw + 0.05, hw + GUTTER - 0.04);
+-            let pit = [line.at(s, side * u0, dip + 0.004), line.at(s + 0.62, side * u0, dip + 0.004), line.at(s + 0.62, side * u1, dip + 0.004), line.at(s, side * u1, dip + 0.004)];
++        merge(&mut gutter, &ribbon(&line, &[[side * hw, TOP - FAULT - 0.008], [side * (hw + GUTTER * 0.55), dip], [side * (hw + GUTTER + 0.03), dip + 0.008]], 1.0));
++        // A grating every 11 m, the two sides out of step.
++        let mut s = if side < 0.0 { 6.4 } else { 11.8 };
++        while s + 1.0 < total {
++            let (u0, u1, len) = (hw + 0.06, hw + GUTTER - 0.05, 0.86);
++            let pit = [line.at(s, side * u0, dip + 0.004), line.at(s + len, side * u0, dip + 0.004), line.at(s + len, side * u1, dip + 0.004), line.at(s, side * u1, dip + 0.004)];
+             flat(&mut ink, &pit);
+             // The frame's two long sides and the bars across.
+-            for (a, c) in [(u0 - 0.025, u0), (u1, u1 + 0.025)] {
+-                length_of(&line, side, s - 0.025, s + 0.645, &[[a, dip], [a, dip + 0.02], [c, dip + 0.02], [c, dip]], [0.0; 2], &[1], &mut grate, &mut kerb_side);
++            for (a, c) in [(u0 - 0.03, u0), (u1, u1 + 0.03)] {
++                length_of(&line, side, s - 0.03, s + len + 0.03, &[[a, dip], [a, dip + 0.02], [c, dip + 0.02], [c, dip]], [0.0; 2], &[1], &mut grate, &mut ink);
+             }
+-            for q in 0..8 {
+-                let at = s - 0.025 + q as f32 * 0.0925;
+-                length_of(&line, side, at, at + 0.03, &[[u0, dip], [u0, dip + 0.02], [u1, dip + 0.02], [u1, dip]], [0.0; 2], &[1], &mut grate, &mut kerb_side);
++            for q in 0..10 {
++                let at = s - 0.03 + q as f32 * (len + 0.03) / 9.0;
++                length_of(&line, side, at, at + 0.03, &[[u0, dip], [u0, dip + 0.02], [u1, dip + 0.02], [u1, dip]], [0.0; 2], &[1], &mut grate, &mut ink);
+             }
+-            s += 13.0;
++            s += 11.0;
+         }
+-        // The kerb: separate stones, the road side chamfered.
++        // The kerb: separate stones, the road side chamfered, over a dark
++        // bed that shows as an ink line in every gap.
+         let (u0, u1, foot, head) = (hw + GUTTER, hw + GUTTER + KERB, dip - 0.01, dip + KERB_UP);
++        let beds = (total / 1.5).ceil().max(1.0) as u32;
++        for i in 0..beds {
++            let (a, c) = (total * i as f32 / beds as f32, total * (i + 1) as f32 / beds as f32);
++            length_of(&line, side, a, c, &[[u0 + 0.02, foot], [u0 + 0.02, head - 0.035], [u1 - 0.004, head - 0.035], [u1 - 0.004, foot]], [0.0; 2], &[], &mut none, &mut ink);
++        }
+         for i in 0..stones {
+             let id = i * 2 + u32::from(side > 0.0);
+             let r = |k: u32, a: f32, c: f32| sh::range(seed ^ 0x8e2b, id, k, a, c);
+-            let (s0, s1) = (total * i as f32 / stones as f32 + 0.011, total * (i + 1) as f32 / stones as f32 - 0.011);
+-            let prof = [[u0, foot], [u0, head - 0.035], [u0 + 0.035, head], [u1, head], [u1, foot]];
++            let (s0, s1) = (total * i as f32 / stones as f32 + 0.016, total * (i + 1) as f32 / stones as f32 - 0.016);
++            let lift = [r(2, -0.014, 0.014), r(3, -0.014, 0.014)];
++            let at = |s: f32| lerp(lift[0], lift[1], (s - s0) / (s1 - s0).max(1e-4));
++            let prof = |c: f32| [[u0, foot], [u0, head - c], [u0 + c, head], [u1, head], [u1, foot]];
+             let top = &mut kerb_top[usize::from(r(1, 0.0, 1.0) < 0.4)];
+-            length_of(&line, side, s0, s1, &prof, [r(2, -0.012, 0.012), r(3, -0.012, 0.012)], &[1, 2], top, &mut kerb_side);
++            if r(4, 0.0, 1.0) < 0.38 && s1 - s0 > 0.5 {
++                // A chipped arris: a bite out of the stone's road edge.
++                let c0 = lerp(s0, s1, r(5, 0.08, 0.66));
++                let c1 = (c0 + r(6, 0.08, 0.22)).min(s1 - 0.04);
++                length_of(&line, side, s0, c0, &prof(0.035), [lift[0], at(c0)], &[1, 2], top, &mut kerb_side);
++                length_of(&line, side, c0, c1, &prof(r(7, 0.07, 0.11)), [at(c0), at(c1)], &[2], top, &mut kerb_side);
++                length_of(&line, side, c1, s1, &prof(0.035), [at(c1), lift[1]], &[1, 2], top, &mut kerb_side);
++            } else {
++                length_of(&line, side, s0, s1, &prof(0.035), lift, &[1, 2], top, &mut kerb_side);
++            }
++            // Hatching on the stone's road face.
++            if r(8, 0.0, 1.0) < 0.5 {
++                for q in 0..2 + u32::from(r(9, 0.0, 1.0) < 0.5) {
++                    let sa = lerp(s0, s1, r(10 + q, 0.08, 0.86));
++                    let (sb, w, u) = (sa + 0.05, 0.008, side * (u0 - 0.004));
++                    let (ya, yb) = (dip + 0.03, head - 0.055);
++                    face(&mut ink, &[line.at(sa, u, ya), line.at(sa + w, u, ya), line.at(sb + w, u, yb), line.at(sb, u, yb)], line.at(sa, side * (u0 + 0.1), ya));
++                }
++            }
+         }
+     }
+ 
+@@ -679,39 +963,45 @@ pub fn make(v: &Values, seed: u32) -> Output {
+             let t = r(2, 0.0, 1.0);
+             let (s, x) = (r(1, 0.0, total), (if r(3, 0.0, 1.0) < 0.5 { -1.0 } else { 1.0 }) * (hw + GUTTER * 0.6) * (1.0 - t * t * 0.9));
+             let row = ((s / total * rows as f32) as u32).min(rows - 1);
+-            let y = if x.abs() > hw { TOP - DIP + 0.012 } else { settled(row * 2 + u32::from(x > 0.0)) + 0.005 };
++            let y = if x.abs() > hw { TOP - DIP + 0.014 } else { settled(row * 2 + u32::from(x > 0.0)) + 0.005 };
+             merge(&mut leaves, &sh::place(&leaf, r(4, 0.7, 1.3), line.yaw(s) + r(5, 0.0, sh::TAU), 0.0, line.at(s, x, y)));
+         }
+     }
++    merge(&mut ink.mesh, &vg.ink.finish());
+ 
+-    let [t0, t1, t2, t3] = tones;
++    let [t0, t1, t2] = tones;
+     let [k0, k1] = kerb_top;
+     let [g0, g1, g2] = vg.grass;
+     let [e0, e1] = vg.earth;
+     let [r0, r1] = vg.rock;
++    let [i0, i1] = vg.ivy;
++    let [cap, body] = vg.stone;
++    let rock = |k: f32| presets::ROCK_BASALT.tint(tint(base, k * PAINT)).seed(seed ^ 0x77).scale(1.0);
+     let mut parts = vec![
+         Part::new(bed, INK),
+         Part::new(done(ink), INK),
+-        Part::new(done(t0), tint(base, 0.44)),
+-        Part::new(done(t1), tint(base, 0.7)),
+-        Part::new(done(t2), base),
+-        Part::new(done(t3), tint(base, 1.5)),
+-        Part::new(done(arris), tint(base, 1.55)),
++        Part::surfaced(done(t0), concrete(tint(base, 0.95), 0.45, seed)),
++        Part::surfaced(done(t1), concrete(base, 0.08, seed)),
++        Part::surfaced(done(t2), concrete(tint(base, 1.18), 0.0, seed)),
+         Part::new(done(fleck), tint(base, 1.9)),
+-        Part::new(gutter, tint(base, 0.5)),
++        Part::surfaced(gutter, concrete(tint(base, 0.45), 0.6, seed)),
+         Part::new(done(grate), tint(base, 1.25)),
+-        Part::new(done(kerb_side), tint(base, 0.36)),
+-        Part::new(done(k0), tint(base, 1.3)),
+-        Part::new(done(k1), tint(base, 1.75)),
+-        Part::new(e0, EARTH[0]),
+-        Part::new(e1, EARTH[1]),
++        Part::surfaced(done(kerb_side), dressed(tint(base, 0.8), seed)),
++        Part::surfaced(done(k0), dressed(tint(base, 1.25), seed)),
++        Part::surfaced(done(k1), dressed(tint(base, 1.6), seed)),
++        Part::surfaced(e0, turf(tint(GRASS[1], 1.3), seed)),
++        Part::surfaced(e1, turf(tint(GRASS[1], 2.0), seed)),
+         Part::new(done(g0), GRASS[0]),
+         Part::new(done(g1), GRASS[1]),
+         Part::new(done(g2), GRASS[2]),
+-        Part::new(r0, tint(base, 0.36)),
+-        Part::new(r1, tint(base, 1.5)),
++        Part::surfaced(r0, rock(0.5)),
++        Part::surfaced(r1, rock(1.5)),
++        Part::new(done(i0), IVY[0]),
++        Part::new(done(i1), IVY[1]),
+         Part::new(done(vg.bells), BELL),
+         Part::new(leaves, LEAF),
++        Part::surfaced(done(body), dressed(tint(base, 1.5), seed ^ 0x9)),
++        Part::surfaced(done(cap), dressed(tint(base, 2.6), seed ^ 0x9)),
+     ];
+     parts.retain(|p| !p.mesh.indices.is_empty());
+     Output::Parts(parts)
+@@ -731,8 +1021,8 @@ mod tests {
+ 
+     /// The road stays inside Evani.commons' budget (100,000 triangles at
+     /// High) with room to spare, Low draws no more than High, it stands on
+-    /// the ground, every tone of the slabs is there, and the road alone
+-    /// (no verges) draws less.
++    /// the ground, every wash of the slabs is there, the painted parts
++    /// carry their materials, and the road alone (no verges) draws less.
+     #[test]
+     fn concrete_road_stays_in_budget_and_on_the_ground() {
+         let reg = crate::registry();
+@@ -744,17 +1034,18 @@ mod tests {
+         println!("roads-concrete-roads: {th} triangles at High, {tl} at Low");
+         let Output::Parts(parts) = high else { panic!("parts expected") };
+         for (i, p) in parts.iter().enumerate() {
+-            println!("  part {i}: {} triangles, colour {:?}", p.mesh.indices.len() / 3, p.color);
++            println!("  part {i}: {} triangles, colour {:?}, painted {}", p.mesh.indices.len() / 3, p.color, p.surface.is_some());
+         }
+         assert!(th > 30_000 && th < 96_000, "{th} triangles at High");
+         assert!(tl <= th, "Low {tl} over High {th}");
+-        assert_eq!(parts.len(), 22, "a part is empty");
++        assert_eq!(parts.len(), 24, "a part is empty");
++        assert_eq!(parts.iter().filter(|p| p.surface.is_some()).count(), 13, "the painted parts");
+         for p in &parts {
+             assert!(p.mesh.indices.iter().all(|&i| (i as usize) < p.mesh.vertices.len()), "bad index");
+             assert!(p.mesh.vertices.iter().all(|v| v.iter().all(|x| x.is_finite())), "not finite");
+             assert!(p.mesh.vertices.iter().all(|v| v[1] >= 0.0), "under the ground");
+         }
+-        // The slabs' four tones (parts 2 to 5) each cover a fair share.
++        // The slabs' three washes (parts 2 to 4) each cover a fair share.
+         let area = |m: &Mesh| -> f32 {
+             m.indices.as_chunks::<3>().0.iter().map(|t| {
+                 let p = |i: u32| { let v = m.vertices[i as usize]; [v[0], v[1], v[2]] };
+@@ -762,11 +1053,14 @@ mod tests {
+                 0.5 * dot(c, c).sqrt()
+             }).sum()
+         };
+-        let shares: Vec<f32> = parts[2..6].iter().map(|p| area(&p.mesh)).collect();
++        let shares: Vec<f32> = parts[2..5].iter().map(|p| area(&p.mesh)).collect();
+         let whole: f32 = shares.iter().sum();
+-        println!("  slab tones' shares: {:?}", shares.iter().map(|a| a / whole).collect::<Vec<_>>());
+-        assert!((whole - WIDTH * LENGTH).abs() < WIDTH * LENGTH * 0.06, "the tops cover {whole} m2");
+-        assert!(shares.iter().all(|a| a / whole > 0.06), "a tone is nearly missing: {shares:?}");
++        println!("  slab washes' shares: {:?}", shares.iter().map(|a| a / whole).collect::<Vec<_>>());
++        let road = WIDTH * Line::new(LENGTH, CURVE).total();
++        assert!((whole - road).abs() < road * 0.03, "the tops cover {whole} m2 of {road}");
++        assert!(shares.iter().all(|a| a / whole > 0.1), "a wash is nearly missing: {shares:?}");
++        // The joints are thin grooves: the middle one no wider than those across.
++        const _: () = assert!(JOINT_MID <= JOINT && JOINT <= 0.05 && JOINT_DEEP <= 0.02);
+         let mut bare = Values::defaults(&specs);
+         bare.set("verge", evani_procedural::Value::F32(0.0));
+         let tb = count(&a.generate(&bare, 1, evani_procedural::REALISM));
+@@ -783,9 +1077,12 @@ mod tests {
+         assert!((c[2] - 16.0).abs() < 0.05, "ends {} m to the right", c[2]);
+         // Across is to the right of the heading (+z when heading +x).
+         assert!(l.at(5.0, 1.0, 0.0)[2] > 0.99);
++        // The bend turns in early and then nearly holds its heading.
++        assert!(bend(0.0) == 0.0 && (bend(1.0) - 1.0).abs() < 1e-5);
++        assert!(bend(0.4) > 0.28 && bend(0.4) < 0.34, "{}", bend(0.4));
+     }
+ 
+-    /// The tones' cuts share every triangle out exactly.
++    /// The washes' cuts share every triangle out exactly.
+     #[test]
+     fn the_cuts_share_a_triangle_out() {
+         let tri = [([0.0, 0.0], -0.9), ([1.0, 0.0], 0.1), ([0.0, 1.0], 0.8)];
+@@ -804,7 +1101,7 @@ mod tests {
+             if n < EDGES.len() {
+                 poly = cut(&poly, EDGES[n], false);
+             }
+-            assert!(poly.len() >= 3, "tone {n} is missing");
++            assert!(poly.len() >= 3, "wash {n} is missing");
+             sum += area(&poly);
+         }
+         assert!((sum - 0.5).abs() < 1e-5, "{sum}");
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/croad.rs b/examples/proc-field/kits/evani-kit-proc-field/src/croad.rs
+index 4fc0cb48345f1d1699430632fe2e7cb63c0b58bf..986b6e4e14dcc59c5de0983e428a30fbdb33372c 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/croad.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/croad.rs
+@@ -4,12 +4,15 @@
+ //! stands on it: a standing eye 1.7 m over the slabs at the road's near
+ //! end, by its middle joint, tilted down 6 degrees, a 60 degree view across,
+ //! so the horizon sits on the upper third and the road leads away and bends
+-//! right between its kerbs and verges. Overcast midday: a dim light from
+-//! high above and an even cold sky light, so the road's own flat tones
+-//! carry the picture; the distance sinks into a blue-grey gloom (the
+-//! look's haze into the backdrop), and the engine's ink outline draws the
+-//! kerb stones', boulders' and grasses' edges. In the pebbles' scene slot
+-//! (its modules), the floor pass off.
++//! right between its kerbs and verges. Overcast midday after rain: a dim
++//! light from high above and an even cold sky light; the road's concrete
++//! is painted by the recipe stage (the plaster recipe's cast concrete),
++//! damp in patches and wet along the gutters (the wet condition: a sheen
++//! that mirrors the pale sky, and standing water); the distance fades
++//! into a pale blue-grey mist, hill behind hill (the look's haze into the
++//! backdrop), and the engine's ink outline draws the kerb stones',
++//! boulders', leaves' and grasses' edges. In the pebbles' scene slot (its
++//! modules), the floor pass off.
+ //!
+ //! `kit.proc_field.croad_view`: 0 the reference's view, 1 down onto the
+ //! slabs at the player's feet (the joints, tones and cracks), 2 low along
+@@ -19,6 +22,7 @@ use evani_core::camera::CameraPose;
+ use evani_core::ecs::World;
+ use evani_core::params::{F32Param, ParamDef, ParamRegistry, ParamValue};
+ use evani_core::plugin::{LookData, PluginContext, PluginError};
++use evani_core::tiers::Tiers;
+ use evani_procedural::ProcScene;
+ use evani_procedural_lib::concrete_road as road;
+ use evani_render::{MeshId, MeshInstance, RenderWorld};
+@@ -33,8 +37,17 @@ pub struct Croad {
+     sky: F32Param,
+     gloom: F32Param,
+     ink: F32Param,
++    wet: F32Param,
++    sheen: F32Param,
++    sun_az: F32Param,
++    line: F32Param,
+     /// The set-up the scene last applied (NaN: not yet).
+     set_for: f32,
++    /// Frames the set-up is still applied on: it is made a few frames
++    /// running after any change, the tier's among them (a tier change puts
++    /// the effects back to the tier's own list, the ink outline off, in an
++    /// order the scene does not choose).
++    again: u32,
+ }
+ 
+ /// The reference picture's width over its height (1672 x 941).
+@@ -42,37 +55,83 @@ const ASPECT: f32 = 1672.0 / 941.0;
+ /// The road's near end (x, m) and how far along it the player stands (m).
+ const START: f32 = -road::LENGTH * 0.5;
+ const STAND: f32 = 1.4;
+-/// The gloom the distance sinks into (linear): the overcast's blue-grey.
++/// The mist the distance fades into (linear): the overcast's pale
++/// blue-grey.
+ const GLOOM: [f32; 3] = [0.3, 0.345, 0.43];
+-/// The land behind the road (context, not the road): far hills as low
+-/// domes (x, z, their half sizes across, up and deep, m) that the gloom
+-/// layers by distance, the nearest closing the view where the road bends
+-/// out of sight.
+-const HILLS: [[f32; 5]; 8] = [
+-    [78.0, 52.0, 34.0, 9.0, 30.0],
+-    [120.0, -70.0, 70.0, 17.0, 60.0],
+-    [170.0, 80.0, 90.0, 24.0, 70.0],
+-    [230.0, -30.0, 130.0, 38.0, 100.0],
+-    [330.0, 160.0, 190.0, 60.0, 150.0],
+-    [360.0, -220.0, 210.0, 52.0, 160.0],
+-    [520.0, 0.0, 300.0, 95.0, 220.0],
+-    [60.0, -64.0, 30.0, 7.0, 26.0],
++/// The land behind the road (context, not the road): hills as low domes
++/// (x, z, their half sizes across, up and deep, m) that the mist layers by
++/// distance, each paler than the one before it, the nearest closing the
++/// view where the road bends out of sight.
++const HILLS: [[f32; 5]; 12] = [
++    [84.0, 58.0, 30.0, 7.0, 26.0],
++    [66.0, -66.0, 30.0, 8.0, 26.0],
++    [128.0, -64.0, 60.0, 15.0, 50.0],
++    [150.0, 96.0, 70.0, 16.0, 60.0],
++    [205.0, 10.0, 90.0, 22.0, 70.0],
++    [250.0, -150.0, 120.0, 34.0, 90.0],
++    [300.0, 190.0, 150.0, 40.0, 110.0],
++    [340.0, -20.0, 150.0, 46.0, 110.0],
++    [430.0, -260.0, 210.0, 70.0, 160.0],
++    [470.0, 170.0, 230.0, 78.0, 170.0],
++    [600.0, -40.0, 300.0, 110.0, 220.0],
++    [820.0, 240.0, 380.0, 150.0, 260.0],
+ ];
+-/// Cypresses beside the road (context): how far along it (m), how far to
+-/// its side (m; negative: left) and their height (m).
+-const TREES: [[f32; 3]; 9] = [
+-    [36.0, -17.0, 9.0],
+-    [43.0, -21.0, 12.0],
++/// Cypresses beside the road and out on the hills (context): how far
++/// along the road (m), how far to its side (m; negative: left) and their
++/// height (m).
++const TREES: [[f32; 3]; 30] = [
++    [30.0, -13.0, 8.0],
++    [36.0, -17.0, 10.0],
++    [43.0, -21.0, 13.0],
++    [47.0, -14.0, 7.0],
+     [58.0, -15.0, 10.0],
+-    [63.0, -19.0, 7.0],
++    [63.0, -19.0, 8.0],
++    [70.0, -24.0, 12.0],
+     [84.0, -16.0, 11.0],
+     [48.0, 16.0, 9.0],
+     [55.0, 21.0, 12.0],
++    [61.0, 14.0, 7.0],
+     [72.0, 15.0, 10.0],
++    [80.0, 24.0, 13.0],
+     [90.0, 18.0, 12.0],
++    [104.0, -34.0, 14.0],
++    [112.0, -52.0, 16.0],
++    [120.0, 30.0, 14.0],
++    [126.0, -20.0, 12.0],
++    [138.0, 44.0, 15.0],
++    [146.0, -70.0, 17.0],
++    [150.0, -6.0, 13.0],
++    [164.0, 60.0, 16.0],
++    [176.0, -40.0, 15.0],
++    [188.0, 18.0, 15.0],
++    [204.0, -86.0, 18.0],
++    [214.0, 84.0, 18.0],
++    [232.0, -22.0, 16.0],
++    [250.0, 40.0, 18.0],
++    [270.0, -70.0, 19.0],
++    [296.0, 6.0, 19.0],
+ ];
+-/// The backdrop's dark (linear).
+-const DARK: [f32; 4] = [0.02, 0.023, 0.031, 1.0];
++/// Banks of cloud low over the land (context): how far ahead (m), how far
++/// to the side (m), how high (m) and their half sizes ahead, up and across
++/// (m). The mist layers them as it does the hills.
++const CLOUDS: [[f32; 6]; 14] = [
++    [150.0, -70.0, 34.0, 30.0, 3.0, 90.0],
++    [165.0, 80.0, 30.0, 30.0, 2.5, 70.0],
++    [180.0, 0.0, 40.0, 40.0, 3.5, 110.0],
++    [195.0, -120.0, 26.0, 30.0, 3.0, 80.0],
++    [205.0, 110.0, 44.0, 40.0, 4.0, 100.0],
++    [215.0, -30.0, 52.0, 40.0, 3.0, 120.0],
++    [225.0, 40.0, 22.0, 30.0, 2.5, 90.0],
++    [235.0, -90.0, 46.0, 40.0, 4.5, 110.0],
++    [245.0, 130.0, 30.0, 40.0, 3.5, 90.0],
++    [250.0, 10.0, 62.0, 50.0, 4.0, 150.0],
++    [262.0, -150.0, 60.0, 50.0, 5.0, 120.0],
++    [270.0, 70.0, 54.0, 50.0, 4.5, 130.0],
++    [280.0, -40.0, 36.0, 50.0, 4.0, 140.0],
++    [288.0, 160.0, 66.0, 50.0, 5.0, 140.0],
++];
++/// The land's dark (linear).
++const DARK: [f32; 3] = [0.02, 0.023, 0.031];
+ 
+ fn knob(kit: &mut PluginContext, name: &'static str, d: f32, lo: f32, hi: f32, what: &'static str) -> Result<F32Param, PluginError> {
+     Ok(kit.param_f32(ParamDef::f32(name, d).range(lo, hi).describe(what))?)
+@@ -92,9 +151,14 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+         exposure: knob(kit, "kit.proc_field.croad_exposure", 0.9, 0.05, 4.0, "The picture's exposure")?,
+         sun: knob(kit, "kit.proc_field.croad_sun", 3.0, 0.0, 10.0, "The overcast's light from high above")?,
+         sky: knob(kit, "kit.proc_field.croad_sky", 1.5, 0.0, 3.0, "The overcast sky's even light on everything")?,
+-        gloom: knob(kit, "kit.proc_field.croad_gloom", 420.0, 20.0, 2000.0, "Where the distance has sunk into the gloom (m)")?,
++        gloom: knob(kit, "kit.proc_field.croad_gloom", 300.0, 20.0, 2000.0, "Where the distance has faded into the mist (m)")?,
+         ink: knob(kit, "kit.proc_field.croad_ink", 0.9, 0.0, 1.0, "How dark the ink outlines are")?,
++        wet: knob(kit, "kit.proc_field.croad_wet", 0.75, 0.0, 1.0, "How much of the damp concrete holds standing water")?,
++        sheen: knob(kit, "kit.proc_field.croad_sheen", 0.3, 0.0, 1.0, "How strongly the wet concrete mirrors the sky")?,
++        sun_az: knob(kit, "kit.proc_field.croad_sun_az", 250.0, 0.0, 360.0, "Where the overcast's light comes from (degrees from ahead-left round to the right; behind the player, so the wet road does not glare)")?,
++        line: knob(kit, "kit.proc_field.croad_line", 1.5, 0.0, 4.0, "The ink outline's width (px)")?,
+         set_for: f32::NAN,
++        again: 0,
+     };
+     kit.resource(scene);
+     Ok(())
+@@ -138,38 +202,53 @@ pub fn draw(world: &mut World) {
+             reg.f32(g.sky),
+             reg.f32(g.gloom),
+             reg.f32(g.ink),
++            reg.f32(g.wet),
++            reg.f32(g.sheen),
++            reg.f32(g.sun_az),
++            reg.f32(g.line),
+         ]
+     };
+-    let [view, pitch, hfov, exposure, sun, sky, gloom, ink] = k;
++    let [view, pitch, hfov, exposure, sun, sky, gloom, ink, wet, sheen, sun_az, line] = k;
+     let stand = START + STAND;
+     let cam = match view as u32 {
+         1 => look([stand + 1.0, road::TOP + 1.7, -1.1], 30.0, 78.0, 55.0),
+         2 => look([stand + 1.0, road::TOP + 0.75, -road::WIDTH * 0.5 + 1.3], 9.0, 78.0, 55.0),
+-        _ => look([stand, road::TOP + 1.7, -0.3], pitch, 90.0, hfov),
++        _ => look([stand, road::TOP + 1.7, -0.06], pitch, 90.0, hfov),
+     };
+     // Set up again whenever the view or a light knob changes.
+     let key = k.iter().enumerate().fold(0.0f32, |a, (i, v)| a + v * (1.0 + i as f32 * 0.37));
++    let key = key + world.try_res::<Tiers>().map_or(0.0, |t| t.active_index() as f32 * 13.7);
+     if key != g.set_for {
++        g.again = 4;
++    }
++    if g.again > 0 {
++        g.again -= 1;
+         let mut reg = world.res_mut::<ParamRegistry>();
+         let _ = evani_procedural::studio::apply(&mut reg);
+         set(&mut reg, "aq.enabled", ParamValue::Bool(false));
+-        // Overcast midday: a dim, cold light from high above and a little
+-        // ahead of the player, soft-edged, and an even cold sky light; no
+-        // studio panels, no mirror of the room.
+-        let (el, az) = (72f32.to_radians(), 60f32.to_radians());
++        // Overcast midday: a dim, cold light from high above and behind the
++        // player, soft-edged, and an even cold sky light; no studio panels,
++        // no mirror of the room.
++        let (el, az) = (72f32.to_radians(), sun_az.to_radians());
+         set(&mut reg, "render.light.direction", ParamValue::Vec3([el.cos() * az.sin(), el.sin(), -el.cos() * az.cos()]));
+         set(&mut reg, "render.light.color", ParamValue::Color([0.93, 0.96, 1.0]));
+         set(&mut reg, "render.light.intensity", ParamValue::F32(sun));
+         set(&mut reg, "render.ambient", ParamValue::Color([sky * 0.93, sky * 0.97, sky * 1.06]));
+         set(&mut reg, "render.sky.studio", ParamValue::F32(0.0));
+         set(&mut reg, "look.stylizedpbr.studio", ParamValue::F32(0.0));
+-        set(&mut reg, "render.sky.zenith", ParamValue::Color([0.3, 0.33, 0.4]));
+-        set(&mut reg, "render.sky.horizon", ParamValue::Color([0.42, 0.46, 0.56]));
++        // The sky the wet mirrors: the mist's own blue-grey, darker overhead.
++        set(&mut reg, "render.sky.zenith", ParamValue::Color([GLOOM[0] * 0.6, GLOOM[1] * 0.6, GLOOM[2] * 0.6]));
++        set(&mut reg, "render.sky.horizon", ParamValue::Color(GLOOM));
+         set(&mut reg, "render.sky.ground", ParamValue::Color([0.05, 0.055, 0.07]));
+         set(&mut reg, "render.sky.sun_glow", ParamValue::F32(0.0));
++        // The sky's light is the ambient above; its mirror image is kept
++        // for the wet concrete's sheen.
+         set(&mut reg, "render.ibl.strength", ParamValue::F32(0.15));
+-        set(&mut reg, "render.ibl.specular", ParamValue::F32(0.0));
+-        set(&mut reg, "look.stylizedpbr.env_spec", ParamValue::F32(0.0));
++        set(&mut reg, "render.ibl.specular", ParamValue::F32(sheen));
++        set(&mut reg, "look.stylizedpbr.env_spec", ParamValue::F32(sheen));
++        // After rain: the damp concrete holds water in small patches.
++        set(&mut reg, "material.cond.wet.puddles", ParamValue::F32(wet));
++        set(&mut reg, "material.cond.wet.puddle_scale", ParamValue::F32(1.1));
+         set(&mut reg, "render.ao.strength", ParamValue::F32(0.7));
+         set(&mut reg, "render.ao.radius", ParamValue::F32(0.25));
+         set(&mut reg, "look.stylizedpbr.wrap", ParamValue::F32(0.4));
+@@ -178,14 +257,14 @@ pub fn draw(world: &mut World) {
+         set(&mut reg, "fx.shadows.distance", ParamValue::F32(60.0));
+         set(&mut reg, "render.exposure", ParamValue::F32(exposure));
+         set(&mut reg, "render.saturation", ParamValue::F32(1.0));
+-        // The gloom: the distance fades into the backdrop's blue-grey.
++        // The mist: the distance fades into the backdrop's blue-grey.
+         set(&mut reg, "render.clear_color", ParamValue::Color(GLOOM));
+-        set(&mut reg, "look.stylizedpbr.haze_near", ParamValue::F32(14.0));
++        set(&mut reg, "look.stylizedpbr.haze_near", ParamValue::F32(40.0));
+         set(&mut reg, "look.stylizedpbr.haze_far", ParamValue::F32(gloom));
+         set(&mut reg, "look.stylizedpbr.haze_curve", ParamValue::F32(0.0));
+         // The ink: drawn lines on every edge the depth shows.
+         set(&mut reg, "fx.outline.enabled", ParamValue::Bool(ink > 0.0));
+-        set(&mut reg, "fx.outline.thickness", ParamValue::F32(2.0));
++        set(&mut reg, "fx.outline.thickness", ParamValue::F32(line));
+         set(&mut reg, "fx.outline.strength", ParamValue::F32(ink));
+         set(&mut reg, "fx.outline.crease", ParamValue::F32(1.0));
+         set(&mut reg, "fx.outline.color", ParamValue::Color([0.02, 0.022, 0.035]));
+@@ -208,29 +287,44 @@ pub fn draw(world: &mut World) {
+     let floor = RenderWorld::material(&world.res::<LookData>(), "stone");
+     let mut rw = world.res_mut::<RenderWorld>();
+     rw.camera = cam;
+-    // Dark land under and beyond the verges, on into the gloom.
++    // Dark land under and beyond the verges, on into the mist.
+     let mut f = MeshInstance::new(MeshId::PLANE, [0.0, -0.01, 0.0]);
+-    f.scale = [1200.0, 1.0, 1200.0];
++    f.scale = [2400.0, 1.0, 2400.0];
+     f.material = floor;
+     f.color = [0.024, 0.027, 0.036, 1.0];
+     rw.draw_mesh(f);
++    // The mist's own share of a thing `d` metres off (over the look's
++    // haze): each hill and far tree is drawn a step paler than the one
++    // before it, as a wash drawing layers its distance.
++    let pale = |d: f32| {
++        let k = ((d - 40.0) / 420.0).clamp(0.0, 1.0).sqrt() * 0.62;
++        [DARK[0] + (GLOOM[0] * 0.5 - DARK[0]) * k, DARK[1] + (GLOOM[1] * 0.5 - DARK[1]) * k, DARK[2] + (GLOOM[2] * 0.5 - DARK[2]) * k, 1.0]
++    };
+     for h in HILLS {
+         let mut m = MeshInstance::new(MeshId::DOME, [h[0], -0.02, h[1]]);
+         m.scale = [h[2] * 2.0, h[3] * 2.0, h[4] * 2.0];
+         m.material = floor;
+-        m.color = DARK;
++        m.color = pale(h[0] - START);
++        rw.draw_mesh(m);
++    }
++    for c in CLOUDS {
++        let mut m = MeshInstance::new(MeshId::SPHERE, [START + c[0], c[2], c[1]]);
++        m.scale = [c[3] * 2.0, c[4] * 2.0, c[5] * 2.0];
++        m.material = floor;
++        m.color = [DARK[0], DARK[1], DARK[2], 1.0];
+         rw.draw_mesh(m);
+     }
+     for t in TREES {
+-        // Beside the road's line where it has bent (as the asset bends it).
+-        let k = ((t[0] / road::LENGTH - road::STRAIGHT) / (1.0 - road::STRAIGHT)).max(0.0);
+-        let (lean, h) = (2.0 * road::CURVE * k / ((1.0 - road::STRAIGHT) * road::LENGTH), t[2]);
++        // Beside the road's line where it has bent (as the asset bends
++        // it), and on beyond its end along its last heading.
++        let z = |x: f32| road::CURVE * road::bend((x / road::LENGTH - road::STRAIGHT) / (1.0 - road::STRAIGHT));
++        let (lean, h) = ((z(t[0] + 0.5) - z(t[0] - 0.5)).max(0.0), t[2]);
+         let l = (1.0 + lean * lean).sqrt();
+-        let at = [START + t[0] - lean / l * t[1], h * 0.5, road::CURVE * k * k + t[1] / l];
++        let at = [START + t[0] - lean / l * t[1], h * 0.5, z(t[0]) + t[1] / l];
+         let mut m = MeshInstance::new(MeshId::CONE, at);
+         m.scale = [h * 0.17, h, h * 0.17];
+         m.material = floor;
+-        m.color = DARK;
++        m.color = pale(t[0]);
+         rw.draw_mesh(m);
+     }
+ }

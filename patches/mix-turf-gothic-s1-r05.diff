@@ -1,0 +1,273 @@
+diff --git a/crates/evani-procedural-lib/src/turf.rs b/crates/evani-procedural-lib/src/turf.rs
+index 27f0dffd7319af318ed133171f8fd0115ce19b63..6494127687421c65291956e7d3a542964adbdaca 100644
+--- a/crates/evani-procedural-lib/src/turf.rs
++++ b/crates/evani-procedural-lib/src/turf.rs
+@@ -1018,7 +1018,7 @@ pub mod gothic {
+     /// only where the soil is worn bare).
+     pub const CLOD_GRID: usize = 22;
+     /// A stone's half size across (m): from this to half again as big.
+-    pub const CLOD: f32 = 0.015;
++    pub const CLOD: f32 = 0.017;
+     /// How far in from the cut the grass stops (m): only a sliver, so the
+     /// sward runs right to the cut and its rim tufts sit on the edge.
+     pub const RIM: f32 = 0.004;
+@@ -1029,16 +1029,17 @@ pub mod gothic {
+     /// The rolling swells' spacing across the comb (m): about four crests
+     /// over the patch.
+     pub const WAVE: f32 = 0.42;
+-    /// The worn bare patches, as the reference lays them: each its centre
+-    /// (m along the comb, and towards the patch's back corner) and its half
++    /// The worn bare patches, as the reference lays them, scattered
++    /// unevenly (never in rows) and of uneven sizes: each its centre (m
++    /// along the comb, and towards the patch's back corner) and its half
+     /// length along the comb and half width across it (m).
+     pub const PATCHES: [[f32; 4]; 6] = [
+-        [0.13, 0.48, 0.2, 0.085],
+-        [-0.3, 0.13, 0.22, 0.09],
+-        [-0.66, -0.1, 0.16, 0.075],
+-        [-0.27, -0.5, 0.21, 0.095],
+-        [0.4, -0.2, 0.23, 0.095],
+-        [0.62, 0.22, 0.15, 0.07],
++        [0.22, 0.56, 0.17, 0.08],
++        [-0.42, 0.3, 0.24, 0.1],
++        [-0.64, -0.2, 0.14, 0.085],
++        [-0.08, -0.02, 0.12, 0.065],
++        [0.02, -0.56, 0.22, 0.09],
++        [0.56, -0.1, 0.19, 0.11],
+     ];
+ 
+     /// The Gothic laying (round 3): a smaller, thicker slab than the
+@@ -1046,7 +1047,7 @@ pub mod gothic {
+     /// side), rolling swells, and six small worn patches (`wear` scales
+     /// them; `patch` is their length along the comb against the table's).
+     pub fn lay() -> Lay {
+-        Lay { side: 1.6, depth: 0.15, radius: 0.4, wear: 1.2, patch: 1.0, hollow: 0.008, mound: 0.0, swell: 0.022 }
++        Lay { side: 1.6, depth: 0.22, radius: 0.4, wear: 1.2, patch: 1.0, hollow: 0.008, mound: 0.0, swell: 0.022 }
+     }
+ 
+     /// Plan (x, z) as (along the comb, towards the patch's back corner).
+@@ -1068,13 +1069,16 @@ pub mod gothic {
+ 
+     /// The rolling swells at plan point (x, z): -1 in a trough, 1 on a
+     /// crest. Their crests run along the comb, about four across the patch,
+-    /// wavering.
++    /// curving and of uneven width.
+     pub fn roll(x: f32, z: f32) -> f32 {
+         use evani_procedural::noise::fbm;
+         let seed = photoreal::SEED;
+         let (u, v) = comb_axes(x, z);
+-        let warp = 1.7 * fbm(u * 1.1 + 2.3, v * 1.1 - 0.4, seed ^ 11, 2, 2.0, 0.5);
+-        (std::f32::consts::TAU * v / WAVE + warp).sin() * 0.75 + 0.25 * fbm(u * 2.2, v * 2.2, seed ^ 12, 2, 2.0, 0.5)
++        let warp = 2.8 * fbm(u * 1.3 + 2.3, v * 0.9 - 0.4, seed ^ 11, 2, 2.0, 0.5);
++        // The spacing stretches and shrinks along the patch: some swaths
++        // broad, some narrow.
++        let spacing = WAVE * (1.0 + 0.35 * fbm(u * 0.8 - 1.1, v * 0.8 + 0.6, seed ^ 19, 2, 2.0, 0.5));
++        (std::f32::consts::TAU * v / spacing + warp).sin() * 0.7 + 0.3 * fbm(u * 2.2, v * 2.2, seed ^ 12, 2, 2.0, 0.5)
+     }
+ 
+     /// How far plan point (x, z) is from the nearest worn patch, against
+@@ -1127,7 +1131,7 @@ pub mod gothic {
+     pub const LOAM: [f32; 3] = [0.048, 0.048, 0.055];
+     /// The flat stones' paint (linear): a mid grey a little lighter than the
+     /// soil, as the reference's small flat stones are.
+-    pub const STONE: [f32; 3] = [0.075, 0.077, 0.086];
++    pub const STONE: [f32; 3] = [0.1, 0.102, 0.112];
+ 
+     /// The soil laid: the slab's top in the Gothic loam's body (matte, no
+     /// speckle), its cut sides in the loam's damp tone with a fine crumb of
+@@ -1215,7 +1219,7 @@ pub mod gothic {
+                 Layer::Crest => crest(x, z) > 0.45,
+                 Layer::Tufts => {
+                     let d = patch_distance(x, z, lay);
+-                    let ring = (0.93..1.22).contains(&d) && value2(x * 13.0, z * 13.0, photoreal::SEED ^ 16) > 0.42;
++                    let ring = (0.95..1.15).contains(&d) && value2(x * 16.0, z * 16.0, photoreal::SEED ^ 16) > 0.5;
+                     let edge = side * 0.5 - x.abs().max(z.abs());
+                     let rim = edge < 0.05 && value2(x * 9.0, z * 9.0, photoreal::SEED ^ 17) > 0.72;
+                     ring || rim
+@@ -1243,33 +1247,33 @@ pub mod gothic {
+             ("height", F32(0.08)),
+             ("lean", F32(1.15)),
+             ("curl", F32(0.7)),
+-            ("root", Color([0.05, 0.056, 0.072])),
+-            ("tip", Color([0.5, 0.535, 0.63])),
+-            ("dry", Color([0.42, 0.45, 0.53])),
++            ("root", Color([0.085, 0.094, 0.118])),
++            ("tip", Color([0.32, 0.345, 0.41])),
++            ("dry", Color([0.28, 0.3, 0.355])),
+             ("patch_light", F32(0.35)),
+             ("clump_tone", F32(0.35)),
+             ("root_dark", F32(0.3)),
+-            ("soft", F32(0.7)),
++            ("soft", F32(0.5)),
+             ("lee", F32(0.15)),
+             ("uneven", F32(0.5)),
+         ];
+         let tufts: [(&str, ParamValue); 14] = [
+-            ("height", F32(0.2)),
+-            ("height_var", F32(0.3)),
++            ("height", F32(0.12)),
++            ("height_var", F32(0.2)),
+             ("width", F32(0.016)),
+-            ("density", F32(700.0)),
+-            ("lean", F32(0.45)),
+-            ("curl", F32(1.5)),
+-            ("droop", F32(0.5)),
+-            ("tuft", F32(0.9)),
+-            ("clump", F32(0.95)),
+-            ("root", Color([0.03, 0.034, 0.046])),
+-            ("tip", Color([0.56, 0.6, 0.7])),
++            ("density", F32(2600.0)),
++            ("lean", F32(0.6)),
++            ("curl", F32(1.9)),
++            ("droop", F32(0.6)),
++            ("tuft", F32(1.0)),
++            ("clump", F32(1.0)),
++            ("root", Color([0.05, 0.056, 0.072])),
++            ("tip", Color([0.34, 0.365, 0.43])),
+             ("soft", F32(0.3)),
+             ("patch_light", F32(0.3)),
+             ("uneven", F32(0.2)),
+         ];
+-        let trough: [(&str, ParamValue); 2] = [("root", Color([0.026, 0.03, 0.042])), ("tip", Color([0.3, 0.32, 0.4]))];
++        let trough: [(&str, ParamValue); 2] = [("root", Color([0.06, 0.067, 0.088])), ("tip", Color([0.24, 0.255, 0.31]))];
+         let extras = [("flat", F32(0.0)), ("ear_length", F32(0.0)), ("ear_width", F32(0.0)), ("mixed", F32(0.0))];
+         let mut out = Vec::new();
+         for (kind, own) in [("mud", &crest[..]), ("meadow", &tufts[..]), ("lawn", &trough[..])] {
+@@ -1296,9 +1300,10 @@ pub mod gothic {
+         photoreal::openings_in(&grass_ground(n, lay))
+     }
+ 
+-    /// Flat stones on the worn patches: one to three in each, lying along
+-    /// its middle, each turned its own way, sunk a little into the top, and
+-    /// a few small pebbles strewn round them.
++    /// Stones on the worn patches: one squarish flat stone in each, lying
++    /// near its middle, turned its own way, sunk a little into the top (its
++    /// lit top face the lightest tone on the soil), and five to ten small
++    /// pebbles strewn round it.
+     pub fn clods(lay: Lay) -> Mesh {
+         let size = lay.wear.clamp(0.0, 2.0);
+         let mut b = MeshBuilder::new();
+@@ -1308,8 +1313,7 @@ pub mod gothic {
+             if a <= 0.0 || w <= 0.0 {
+                 continue;
+             }
+-            let count = 1 + (hash3(k, 0, 0, CLOD_SEED) * 2.99) as i32;
+-            for m in 0..count {
++            for m in 0..1 {
+                 let du = (hash3(k, m, 1, CLOD_SEED) - 0.5) * 1.2 * a;
+                 let dv = (hash3(k, m, 2, CLOD_SEED) - 0.5) * 0.7 * w;
+                 let (x, z) = plan_of(p[0] + du, p[1] + dv);
+@@ -1320,13 +1324,13 @@ pub mod gothic {
+                 // A flat, squarish stone: nearly as deep as wide, a third as
+                 // thick, lying almost level.
+                 let sz = CLOD * (1.0 + 0.5 * hash3(k, m, 3, CLOD_SEED));
+-                let dims = [sz, sz * (0.3 + 0.1 * hash3(k, m, 4, CLOD_SEED)), sz * (0.7 + 0.25 * hash3(k, m, 5, CLOD_SEED))];
++                let dims = [sz, sz * (0.35 + 0.1 * hash3(k, m, 4, CLOD_SEED)), sz * (0.85 + 0.15 * hash3(k, m, 5, CLOD_SEED))];
+                 let turn = hash3(k, m, 6, CLOD_SEED) * std::f32::consts::TAU;
+                 let tip = (hash3(k, m, 7, CLOD_SEED) - 0.5) * 0.12;
+                 block(&mut b, [x, top + dims[1] * 0.4, z], dims, turn, tip);
+             }
+             // A few pebbles strewn round them, a third of their size.
+-            for m in 10..14 {
++            for m in 10..22 {
+                 let du = (hash3(k, m, 1, CLOD_SEED) - 0.5) * 1.5 * a;
+                 let dv = (hash3(k, m, 2, CLOD_SEED) - 0.5) * 1.1 * w;
+                 let (x, z) = plan_of(p[0] + du, p[1] + dv);
+@@ -1391,25 +1395,29 @@ pub mod gothic {
+         use ParamValue::{Color, F32};
+         let turf = |name: &str| -> Option<ParamValue> {
+             Some(match name {
+-                "material.grass.lawn.height" => F32(0.085),
+-                "material.grass.lawn.height_var" => F32(0.3),
+-                "material.grass.lawn.width" => F32(0.012),
+-                "material.grass.lawn.lean" => F32(0.95),
+-                "material.grass.lawn.curl" => F32(1.0),
++                "material.grass.lawn.height" => F32(0.095),
++                "material.grass.lawn.height_var" => F32(0.25),
++                "material.grass.lawn.width" => F32(0.024),
++                "material.grass.lawn.density" => F32(650.0),
++                "material.grass.lawn.lean" => F32(1.05),
++                "material.grass.lawn.curl" => F32(1.4),
+                 "material.grass.lawn.stiffness" => F32(0.1),
+-                "material.grass.lawn.droop" => F32(0.3),
+-                "material.grass.lawn.tuft" => F32(0.3),
++                "material.grass.lawn.droop" => F32(0.7),
++                "material.grass.lawn.tuft" => F32(0.0),
++                "material.grass.lawn.variation" => F32(0.1),
+                 "material.grass.lawn.clump" => F32(0.8),
+                 "material.grass.lawn.uneven" => F32(0.9),
+                 "material.grass.lawn.root" => Color([0.03, 0.034, 0.042]),
+                 "material.grass.lawn.tip" => Color([0.32, 0.34, 0.38]),
+                 "material.grass.lawn.dry" => Color([0.25, 0.265, 0.29]),
+                 "material.grass.lawn.soil" => Color([0.035, 0.038, 0.05]),
+-                "material.grass.lawn.root_dark" => F32(0.5),
++                "material.grass.lawn.root_dark" => F32(0.2),
+                 "material.grass.lawn.patch_light" => F32(1.0),
+                 "material.grass.lawn.clump_tone" => F32(0.9),
+                 "material.grass.lawn.lee" => F32(0.3),
+-                "material.grass.lawn.soft" => F32(0.6),
++                "material.grass.lawn.soft" => F32(0.5),
++                "material.grass.specular" => F32(0.05),
++                "material.grass.ao" => F32(0.25),
+                 "material.grass.soil" => Color([0.035, 0.038, 0.05]),
+                 _ => return None,
+             })
+@@ -1423,6 +1431,8 @@ pub mod gothic {
+             ("material.grass.wind.gust_speed", F32(0.2)),
+             ("material.grass.wind.gust_scale", F32(0.8)),
+             ("material.grass.wind.flutter", F32(0.0)),
++            // Flat, painted blades: hardly any rounding across their width.
++            ("material.grass.round", F32(0.15)),
+             ("material.grass.wind.sway", F32(0.05)),
+         ]);
+         laid
+@@ -1453,7 +1463,7 @@ mod gothic_tests {
+         let clods = parts[2].mesh.triangles() / 12;
+         println!("gothic-turf triangles={tris} clods={clods} bbox {lo:?} {hi:?}");
+         assert!(tris > 40_000 && tris <= 100_000, "{tris}");
+-        assert!((3..=50).contains(&clods), "{clods} stones and pebbles");
++        assert!((20..=80).contains(&clods), "{clods} stones and pebbles");
+         assert!(lo[1] >= -1e-4, "{lo:?}");
+         assert!((hi[0] - lo[0] - lay().side).abs() < 0.05, "{lo:?} {hi:?}");
+         assert!(hi[1] > lay().depth, "the thick cut: {hi:?}");
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs b/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
+index a5fa3cc0657014a8f26f158d32b3e06f70b75e9a..52b71081c4e88c83952725eb6c189298efb20614 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
+@@ -1,3 +1,9 @@
++// evani-block slot: mountain 90
++// evani-block feature: turf-gothic
++// evani-block run: all(feature = "turf-gothic", not(any(feature = "cave", feature = "flat")))
++// Turf's scene in the Gothic Hand-Drawn style (feature `turf-gothic`,
++// Evani.commons column 233): drawn in place of the photoreal one.
++
+ //! Turf's live scene in the Gothic Hand-Drawn style (feature `turf-gothic`,
+ //! Evani.commons column 233, 2026-12-04; the photoreal style's is
+ //! `turf-photoreal`, the Voxel style's `turf`): a mix, laid as an assembly
+@@ -44,7 +50,7 @@ use evani_render::{MeshId, MeshInstance, RenderWorld};
+ const YAW: f32 = 45.0;
+ const EL: f32 = 52.0;
+ const DIST: f32 = 3.95;
+-const AIM: f32 = -0.05;
++const AIM: f32 = -0.02;
+ const FOV: f32 = 34.0;
+ /// The key light's heading off the camera's (degrees; negative: from the
+ /// left), elevation, size (degrees), strength, and the even fill.
+@@ -53,7 +59,7 @@ const SUN_EL: f32 = 45.0;
+ const SOFT: f32 = 10.0;
+ const LIGHT: f32 = 2.3;
+ const FILL: f32 = 1.0;
+-const EXPOSURE: f32 = 0.6;
++const EXPOSURE: f32 = 0.56;
+ /// How much the ambient occlusion darkens the soil round the blades.
+ const AO: f32 = 0.6;
+ /// The cold grey set (linear, before the exposure): the backdrop, and the
+@@ -67,7 +73,7 @@ const INK: f32 = 1.0;
+ const LINE: f32 = 1.3;
+ /// How readily a depth step draws a line: low, so the outlines fall on the
+ /// slab, the tufts' silhouettes and the stones, never on every blade.
+-const DEPTH_INK: f32 = 2.0;
++const DEPTH_INK: f32 = 1.0;
+ const CREASE: f32 = 0.0;
+ /// How saturated the picture is: the Gothic style's near-monochrome.
+ const SATURATION: f32 = 0.85;

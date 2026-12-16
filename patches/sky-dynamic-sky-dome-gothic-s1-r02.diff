@@ -1,0 +1,312 @@
+diff --git a/crates/evani-material-proc/src/sky.rs b/crates/evani-material-proc/src/sky.rs
+index c41d984d2c1c73ed1591ee789855ecf19136db71..23c01f0a0954dcbb6dc273e3aea20e8954300234 100644
+--- a/crates/evani-material-proc/src/sky.rs
++++ b/crates/evani-material-proc/src/sky.rs
+@@ -140,6 +140,11 @@ pub struct CloudHorizon {
+ /// lobe that leans forward by `wide_g`), and the pale band along the
+ /// horizon has its own colour (`low_tint`: a multiplier on the lowest sky,
+ /// fading out in a bell over `low_height`, the sine of the elevation).
++/// `floor` (Evani.commons column 179 round 2; 0: off, the deepening exactly
++/// as before) is the share of its light the deepened sky keeps overhead:
++/// above 0 the deepening levels off smoothly towards that share instead of
++/// running on down to black, so a strongly deepened sky (a drawn sky's dark
++/// top) stays a deep blue straight up, on the side away from the sun too.
+ #[cfg(feature = "sky-horizon")]
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct SkyGlow {
+@@ -148,6 +153,7 @@ pub struct SkyGlow {
+     pub wide_g: f32,
+     pub low_tint: [f32; 3],
+     pub low_height: f32,
++    pub floor: f32,
+ }
+ 
+ #[cfg(feature = "sky-horizon")]
+@@ -159,6 +165,7 @@ impl Default for SkyGlow {
+             wide_g: 0.4,
+             low_tint: [1.0; 3],
+             low_height: 0.15,
++            floor: 0.0,
+         }
+     }
+ }
+@@ -171,7 +178,7 @@ impl SkyGlow {
+             self.away.clamp(0.0, 2.0),
+             self.spread.clamp(0.0, 1.0),
+             self.wide_g.clamp(0.0, 0.95),
+-            0.0,
++            self.floor.clamp(0.0, 0.9),
+         ]
+     }
+ 
+@@ -339,7 +346,9 @@ impl CloudHorizon {
+     pub fn tone(&self, y: f32, cos_t: f32) -> [f32; 3] {
+         let (r, g, l) = (self.tone_record(), self.glow.record(), self.glow.low_record());
+         let y = y.max(0.0);
+-        let k = (1.0 - (r[3] + g[0] * (0.5 - 0.5 * cos_t)) * y * y).max(0.0);
++        let d = (r[3] + g[0] * (0.5 - 0.5 * cos_t)) * y * y;
++        // The floor (0: none): the deepening levels off towards it.
++        let k = if g[3] > 0.0 { g[3] + (1.0 - g[3]) * (d / (g[3] - 1.0)).exp() } else { (1.0 - d).max(0.0) };
+         let low = (-y * y / (l[3] * l[3])).exp();
+         std::array::from_fn(|i| r[i] * k * (1.0 + (l[i] - 1.0) * low))
+     }
+@@ -617,19 +626,21 @@ pub struct SkyHandles {
+     #[cfg(feature = "sky-horizon")]
+     volume: [F32Param; 9],
+     #[cfg(feature = "sky-horizon")]
+-    glow: [F32Param; 4],
++    glow: [F32Param; 5],
+     #[cfg(feature = "sky-horizon")]
+     low_tint: Vec3Param,
+ }
+ 
+ /// `(suffix, min, max, step, description)` per glow param: [`SkyGlow`]'s
+-/// `away`, `spread`, `wide_g` and `low_height` (feature `sky-horizon`).
++/// `away`, `spread`, `wide_g`, `low_height` and `floor` (feature
++/// `sky-horizon`).
+ #[cfg(feature = "sky-horizon")]
+-const GLOW: [(&str, f32, f32, f32, &str); 4] = [
++const GLOW: [(&str, f32, f32, f32, &str); 5] = [
+     ("away_deep", 0.0, 2.0, 0.01, "How much more the clear sky deepens high up on the side away from the sun (0: the same all round)"),
+     ("glow_spread", 0.0, 1.0, 0.01, "The share of the aerosol glow in a second, broad lobe: the haze's brightening of the whole sky on the sun's side (0: none)"),
+     ("glow_wide_g", 0.0, 0.95, 0.01, "How forward the glow's broad lobe leans (0.4)"),
+     ("low_height", 0.01, 1.0, 0.005, "The height the low band's tint fades out over (sine of the elevation)"),
++    ("zenith_floor", 0.0, 0.9, 0.01, "The share of its light the deepened clear sky keeps overhead (0: none, the deepening runs on to black; above 0 it levels off smoothly towards this share)"),
+ ];
+ 
+ /// `(suffix, min, max, step, description)` per cloud volume param, in
+@@ -858,7 +869,7 @@ impl SkyHandles {
+         #[cfg(feature = "sky-horizon")]
+         let glow = {
+             let g = start.horizon.glow;
+-            let v = [g.away, g.spread, g.wide_g, g.low_height];
++            let v = [g.away, g.spread, g.wide_g, g.low_height, g.floor];
+             let mut out = Vec::with_capacity(GLOW.len());
+             for (i, (suffix, min, max, step, describe)) in GLOW.into_iter().enumerate() {
+                 out.push(
+@@ -871,7 +882,7 @@ impl SkyHandles {
+                     )?,
+                 );
+             }
+-            let out: [F32Param; 4] = out
++            let out: [F32Param; 5] = out
+                 .try_into()
+                 .map_err(|_| ParamError::Unknown("sky.glow".into()))?;
+             out
+@@ -961,13 +972,14 @@ impl SkyHandles {
+                     }
+                 },
+                 glow: {
+-                    let [away, spread, wide_g, low_height] = self.glow.map(|h| reg.f32(h));
++                    let [away, spread, wide_g, low_height, floor] = self.glow.map(|h| reg.f32(h));
+                     SkyGlow {
+                         away,
+                         spread,
+                         wide_g,
+                         low_tint: reg.vec3(self.low_tint),
+                         low_height,
++                        floor,
+                     }
+                 },
+             };
+diff --git a/crates/evani-procedural-lib/src/skydome.rs b/crates/evani-procedural-lib/src/skydome.rs
+index 844f923def3620de1bcd2068a7383b59dd697cda..84747a8951a5cda43d648b1f3c4459dd7369ee85 100644
+--- a/crates/evani-procedural-lib/src/skydome.rs
++++ b/crates/evani-procedural-lib/src/skydome.rs
+@@ -189,7 +189,7 @@ pub fn photoreal() -> SkyParams {
+ /// the glow lies in a broad lobe (the whole left third brightens, not only
+ /// the frame's edge), and the low band loses a sixth of its red (a clean
+ /// pale blue-white haze instead of a lavender grey).
+-const GLOW: SkyGlow = SkyGlow { away: 0.717, spread: 0.377, wide_g: 0.444, low_tint: [0.835, 1.046, 1.075], low_height: 0.202 };
++const GLOW: SkyGlow = SkyGlow { away: 0.717, spread: 0.377, wide_g: 0.444, low_tint: [0.835, 1.046, 1.075], low_height: 0.202, floor: 0.0 };
+ 
+ /// The Gothic Hand-Drawn art style's sky dome (Evani.commons column 179,
+ /// 2026-12-03): the same clear mid-morning as [`photoreal`], drawn as the
+@@ -204,6 +204,13 @@ const GLOW: SkyGlow = SkyGlow { away: 0.717, spread: 0.377, wide_g: 0.444, low_t
+ /// the sun and its hand-drawn strokes over the whole sky are its linked
+ /// Gothic `sky-sun-and-moon-discs` (`crate::sunmoon::gothic`, see
+ /// [`gothic_discs`]).
++/// Round 2 (the review: a near-black zenith, a muddy grey-brown glow, a
++/// lavender low band, a clean saturated gradient): the dome's deepening now
++/// levels off at a floor (`SkyGlow::floor`), so the sky is the same slate
++/// from the top of the reference's frame to straight overhead; the tint a
++/// greyer slate with no light of the air's own round the sun (the sun-side
++/// wash is the discs block's glow, tinted cool, [`GOTHIC_WASH`]); the low
++/// band a cool milky blue-white.
+ pub fn gothic() -> SkyParams {
+     let p = photoreal();
+     SkyParams {
+@@ -223,6 +230,7 @@ pub fn gothic() -> SkyParams {
+                 wide_g: GOTHIC_GLOW[2],
+                 low_tint: [GOTHIC_GLOW[3], GOTHIC_GLOW[4], GOTHIC_GLOW[5]],
+                 low_height: GOTHIC_GLOW[6],
++                floor: GOTHIC_GLOW[7],
+             },
+             ..p.horizon
+         },
+@@ -240,19 +248,41 @@ pub const GOTHIC: &str = "WK16";
+ /// under its exposure 2.4) against the locked reference, 45 clear-sky boxes
+ /// (five columns, nine rows from the top of the frame to the skyline, the
+ /// clouds hidden): 95.8 levels RMS at the start, 12.4 at the end.
+-pub const GOTHIC_AIR: [f32; 4] = [2.8, 2.17, 0.002, 0.7];
++/// Round 2: fitted again by captures in two steps, the gradient on the
++/// frame's right two thirds (seven columns, twelve rows, finer near the
++/// skyline, the boxes the reference's heaps cover left out) together with
++/// twelve boxes high overhead (the second view, held at the reference's top
++/// slate, about 41, 58, 81): 13.2 levels at the start, 5.7 at the end; then
++/// the sun-side wash on the left third. No aerosol light of the air's own.
++pub const GOTHIC_AIR: [f32; 4] = [2.7, 1.297, 0.0, 0.7];
+ /// The Gothic sky's light: brightness, the tint (rgb: greyed, a little
+ /// warm, so the blue reads slate rather than cyan) and the zenith's
+ /// deepening.
+-pub const GOTHIC_SKY: [f32; 5] = [0.045, 1.1, 0.92, 0.85, 0.95];
++pub const GOTHIC_SKY: [f32; 5] = [0.0606, 1.468, 0.855, 0.614, 0.95];
+ /// The Gothic sky's glow and low band: the deepening away from the sun, the
+ /// broad lobe's share and its forward lobe, the low band's tint (rgb: a pale
+-/// milky blue, no warm haze) and its height.
+-pub const GOTHIC_GLOW: [f32; 7] = [1.2, 0.38, 0.44, 0.9, 1.0, 1.7, 0.2];
++/// milky blue, no warm haze) and its height, and the deepening's floor
++/// (round 2: the share of its light the sky keeps overhead, so the zenith
++/// is the top of the frame's slate, not black).
++pub const GOTHIC_GLOW: [f32; 8] = [0.0, 0.0, 0.44, 0.518, 0.86, 2.0, 0.177, 0.555];
+ /// The sun the Gothic recipe was fitted with: its bearing left of the view
+ /// and its elevation (degrees): out of frame, upper left, where the linked
+ /// discs block's glow brightens that corner of the sky as the reference's.
+-pub const GOTHIC_SUN: [f32; 2] = [90.0, 50.0];
++/// Round 2: nearer the frame (about 13 degrees past its top left corner),
++/// so the wash falls off inside the frame as the reference's does.
++pub const GOTHIC_SUN: [f32; 2] = [68.0, 46.0];
++/// The sun-side wash, laid with the linked discs block's glow (the link's
++/// params, round 2): its strength (a morning sun 46 degrees up sends some
++/// thirty times the light of the block's own evening sun, so the block's
++/// own glow of 14 burnt the sky white), the core's width (degrees), the
++/// skirt (times the core's) and its share, the broad lobe's share and width
++/// (degrees), and the wash's tint (rgb, on all of it): a pale blue-white,
++/// never the low sun's cream.
++pub const GOTHIC_WASH: [f32; 9] = [0.419, 2.06, 4.78, 0.99, 0.438, 9.95, 0.8, 1.03, 1.7];
++/// The hand-drawn sky, with the discs block's grain and strokes (the link's
++/// params, round 2: the review read a clean CG gradient): the fine grain,
++/// and the strokes' share, spacing (degrees) and a dab's length (degrees).
++pub const GOTHIC_HAND: [f32; 4] = [0.07, 0.09, 0.3, 3.5];
+ 
+ /// The Gothic dome's sun and its hand-drawn strokes: the linked Gothic sun
+ /// and moon discs block (`crate::sunmoon::gothic`, its folded version) as it
+@@ -261,7 +291,27 @@ pub const GOTHIC_SUN: [f32; 2] = [90.0, 50.0];
+ /// salmon veil and a warm band along the horizon, none in a mid-morning sky).
+ #[cfg(feature = "sky-sun-and-moon-discs")]
+ pub fn gothic_discs() -> evani_material_proc::discs::SkyDiscs {
+-    evani_material_proc::discs::SkyDiscs { haze: 0.0, warmth: 0.0, moon: false, ..crate::sunmoon::gothic() }
++    let (w, h) = (GOTHIC_WASH, GOTHIC_HAND);
++    evani_material_proc::discs::SkyDiscs {
++        haze: 0.0,
++        warmth: 0.0,
++        moon: false,
++        glow: w[0],
++        glow_width: w[1],
++        skirt: w[2],
++        skirt_share: w[3],
++        skirt_flat: 1.0,
++        glow_sun: 0.0,
++        broad: w[4],
++        broad_width: w[5],
++        glow_tint: [w[6], w[7], w[8]],
++        glow_tint_reach: 1.0,
++        grain: h[0],
++        strokes: h[1],
++        stroke_size: h[2],
++        stroke_length: h[3],
++        ..crate::sunmoon::gothic()
++    }
+ }
+ 
+ /// The linked Gothic clouds block's own recipe (Evani.commons column 204's
+@@ -271,26 +321,39 @@ pub fn gothic_discs() -> evani_material_proc::discs::SkyDiscs {
+ pub const GOTHIC_CLOUDS: [(&str, f32); 7] = [
+     ("procedural.sky.volumetric_looking_clouds.size", 8.0),
+     ("procedural.sky.volumetric_looking_clouds.height", 0.7),
+-    ("procedural.sky.volumetric_looking_clouds.tower", 0.75),
++    ("procedural.sky.volumetric_looking_clouds.tower", 0.6),
+     ("procedural.sky.volumetric_looking_clouds.voxel", 0.0),
+     ("procedural.sky.volumetric_looking_clouds.gothic", 1.0),
+     ("procedural.sky.volumetric_looking_clouds.field", 0.85),
+-    ("procedural.sky.volumetric_looking_clouds.field_size", 2.2),
++    ("procedural.sky.volumetric_looking_clouds.field_size", 0.8),
+ ];
+ 
++/// How the Gothic dome lays the clouds block's field and curls (the link's
++/// params on the block's own pass, round 2): the field's small heaps reach
++/// 7 km out and no farther (none stand on the skyline), the air pales the
++/// far ones sooner, and the cirrus curls fill the high sky.
++pub const GOTHIC_LAYING: [(&str, f32); 3] = [("procedural.cloud_march.vreach", 20.0), ("procedural.cloud_march.gair", 25000.0), ("procedural.cloud_march.gcirrus", 1.0)];
++
+ /// How the Gothic dome lays its clouds block (the link's params, not the
+ /// block's look): `(bearing from the view's heading in degrees, right
+ /// positive; elevation of the heap's base in degrees; distance m; scale)`.
+-/// A few fair-weather heaps in the middle sky, as the reference draws them:
+-/// the largest right of the middle, one to the left, one at the right edge
+-/// and a small one low in the middle (low, so its flat base is seen nearly
+-/// edge on), 3 km out.
+-pub const GOTHIC_HEAPS: [(f32, f32, f32, f32); 4] = [(16.0, 28.0, 3000.0, 170.0), (-33.0, 24.0, 3000.0, 110.0), (-12.0, 7.0, 3000.0, 90.0), (40.0, 21.0, 3000.0, 95.0)];
++/// A few fair-weather heaps in the middle sky, as the reference draws them
++/// (round 2: placed from its picture, each heap's base where the reference
++/// has it): the largest right of the middle (its base 25 degrees up), one to
++/// the left (20), a smaller one lower in the middle (16, not 7: its flat
++/// base is no longer seen edge on) and one at the right edge (17), 3 km out.
++/// The last is a small heap low to the right, outside the reference's
++/// view: the block cuts its lowest heap flat and hangs its field on that
++/// base, so this one takes the cut and the heaps in view keep their billowed
++/// undersides.
++pub const GOTHIC_HEAPS: [(f32, f32, f32, f32); 5] = [(23.4, 22.7, 3000.0, 170.0), (-35.5, 18.3, 3000.0, 115.0), (-13.6, 14.7, 3000.0, 105.0), (46.0, 15.0, 3000.0, 115.0), (62.0, 8.0, 3000.0, 60.0)];
+ /// How much of the sky round the heaps holds the clouds block's smaller
+ /// heaps (its `field` param, as the dome lays them): about half its own
+ /// staging's, so the sky shows between the heaps and only a light bank of
+ /// small ones sits along the horizon.
+-pub const GOTHIC_FIELD: f32 = 0.5;
++/// Round 2 (the review: a dense wall of repeated heaps along the horizon):
++/// a fifth of the sky, so the low sky is open, a few small heaps in it.
++pub const GOTHIC_FIELD: f32 = 0.2;
+ 
+ /// Where each of [`GOTHIC_HEAPS`] sits for a view heading `heading` degrees
+ /// (from +z towards +x) at eye `eye`: its position and scale.
+@@ -367,6 +430,7 @@ fn params_of(s: &SkyParams) -> Vec<(&'static str, ParamValue)> {
+     out.push(("sky.glow_wide_g", ParamValue::F32(g.wide_g)));
+     out.push(("sky.low_tint", ParamValue::Color(g.low_tint)));
+     out.push(("sky.low_height", ParamValue::F32(g.low_height)));
++    out.push(("sky.zenith_floor", ParamValue::F32(g.floor)));
+     out
+ }
+ 
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/gskydome.rs b/examples/proc-field/kits/evani-kit-proc-field/src/gskydome.rs
+index e766298f6f90cedd7eaac9ac4d883a2503e2babb..3b4f15811ec821c22e5134db7c872b1b9329f320 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/gskydome.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/gskydome.rs
+@@ -29,7 +29,7 @@ use evani_render::{MeshId, MeshInstance, RenderWorld};
+ /// to draw).
+ const CLOUDS: &str = "sky-volumetric-looking-clouds";
+ /// How many heaps the scene can lay (the library's layout fills the first).
+-const HEAPS: usize = 4;
++const HEAPS: usize = skydome::GOTHIC_HEAPS.len();
+ 
+ #[derive(Debug, Clone, Copy)]
+ pub struct GSkyDome {
+@@ -83,7 +83,7 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+         ParamDef::f32("kit.proc_field.gskydome_view", 0.0)
+             .range(0.0, 2.0)
+             .step(1.0)
+-            .describe("0 the Gothic sky dome's reference view (a player's eye, the horizon low), 1 high overhead, 2 towards the sun's side"),
++            .describe("0 the Gothic sky dome's reference view (a player's eye, the horizon low), 1 high overhead (the zenith in view), 2 towards the sun's side"),
+     )?;
+     let pitch = kit.param_f32(ParamDef::f32("kit.proc_field.gskydome_pitch", PITCH).range(0.0, 89.0).unit("deg").describe("The reference view's tilt up (degrees; 24.6 puts the skyline at 90.6 percent of the frame's height)"))?;
+     let fov = kit.param_f32(ParamDef::f32("kit.proc_field.gskydome_fov_y", FOV_Y).range(20.0, 120.0).unit("deg").describe("The vertical field of view (58.7: 90 degrees across at 16:9)"))?;
+@@ -187,6 +187,11 @@ pub fn draw(world: &mut World) {
+             // How much of the sky round the heaps holds its smaller ones
+             // (the dome's laying of the block).
+             set(&mut reg, "procedural.sky.volumetric_looking_clouds.field", ParamValue::F32(skydome::GOTHIC_FIELD));
++            // The field's reach, the far air and the curls (the link's
++            // params on the block's pass).
++            for (name, v) in skydome::GOTHIC_LAYING {
++                set(&mut reg, name, ParamValue::F32(v));
++            }
+         }
+         drop(reg);
+         g.set_for = now;

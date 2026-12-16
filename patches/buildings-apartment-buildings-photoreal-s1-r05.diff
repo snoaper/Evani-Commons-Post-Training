@@ -1,0 +1,677 @@
+diff --git a/crates/evani-procedural-lib/src/apartment.rs b/crates/evani-procedural-lib/src/apartment.rs
+index bc770ffe00017534b279e3d3190120ff856e831f..88e1bd3a6f884751dc2a01131101ed38a5d51e3a 100644
+--- a/crates/evani-procedural-lib/src/apartment.rs
++++ b/crates/evani-procedural-lib/src/apartment.rs
+@@ -30,19 +30,21 @@
+ //! so they stay right when the light moves. Only a slab's underside, which
+ //! no light reaches in any set-up, is cast darker than its face.
+ //!
+-//! The glazing is day glazing by default (`panes` 0), light by light: a
++//! The glazing below (`panes` 0) is the day glazing rounds 2 to 4 drew by
++//! default, kept for a renderer without the see-through pass, light by light: a
+ //! pane that mirrors the view (an opaque gloss in bands: trees or a dark
+ //! room along its foot, a paler band at the horizon, the sky above, the
+ //! tree line stepping across it, more trees and less sky under a balcony),
+ //! a sheer curtain drawn in real folds right behind the glass, or clear
+ //! glass onto a lamplit room (its far wall and ceiling warm, a lamp); the
+-//! entrance is clear onto a lamplit lobby. The windows need no see-through
++//! entrance is clear onto a lamplit lobby. That glazing needs no see-through
+ //! pass. The balustrades are clear grey-green glass (column 81 round 3):
+ //! with the see-through pass what stands on a balcony shows through them,
+-//! without it they draw as a tinted gloss. `panes` 1 puts one see-through
+-//! sheet over each window opening instead, for a game that lists the glass
+-//! recipe and the see-through pass (without that pass a pane draws as an
+-//! opaque tinted gloss and hides the room).
++//! without it they draw as a tinted gloss. `panes` 1 (the default since
++//! round 5) puts one see-through sheet over each window opening instead,
++//! over its room, for a game that lists the glass recipe and the
++//! see-through pass, as the balustrades already need (without that pass a
++//! pane draws as an opaque tinted gloss and hides the room).
+ //!
+ //! Column 81 round 4 (from the live version, round 3): the plants as the
+ //! reference's, dwarf spruces as narrow tufted cones and potted palms as
+@@ -52,6 +54,16 @@
+ //! the side panels a greige, evenly cast; the brick softer; slabs and sills
+ //! without pores.
+ //!
++//! Column 81 round 5 (from round 4, folded): see-through glass by default
++//! over a room behind every window (its own far wall and partitions, a
++//! picture, a bookcase or cabinet, a sofa behind a door, a pendant), a third
++//! of them lamplit, so the facade looks into lived-in rooms instead of
++//! mirroring one painted view; the lobby clear and lit cream behind its
++//! doors under a deep dark canopy with downlights; the block base a tight,
++//! neutral charcoal; the brick a touch more orange; the roof edge slimmer
++//! and darker; loose leafy shrubs and full hydrangea heads in the planters;
++//! cushions on the balcony chairs, more of them.
++//!
+ //! The front faces +z, the left side -x; the front-left corner is the
+ //! reference's near corner.
+ 
+@@ -62,12 +74,15 @@ type Mesh = evani_render::mesh::Mesh;
+ 
+ /// The brick's colour (linear): a warm orange-red, a little softer than a
+ /// raw terracotta (round 4: the reference's brick reads lighter and less
+-/// saturated, about 177, 114, 82 against round 3's 169, 97, 59).
+-pub const BRICK: [f32; 3] = [0.19, 0.077, 0.048];
++/// saturated, about 177, 114, 82 against round 3's 169, 97, 59). Round 5:
++/// a little darker and more orange (round 4's read pinkish, red minus blue
++/// 73 against the reference's 87).
++pub const BRICK: [f32; 3] = [0.2, 0.066, 0.028];
+ /// The side cladding's warm grey-beige (linear; round 4: the reference's
+ /// panels are a greige about 157, 146, 137, round 3's read cream at 199,
+-/// 187, 173).
+-pub const PANEL: [f32; 3] = [0.335, 0.296, 0.258];
++/// 187, 173). Round 5: darker, as the studio's key now lights the side
++/// more fully.
++pub const PANEL: [f32; 3] = [0.25, 0.225, 0.2];
+ 
+ pub const PARAMS: [P; 7] = [
+     P::num("floors", 4.0, 1.0, 12.0).step(1.0).describe("Brick floors over the block ground floor"),
+@@ -76,7 +91,7 @@ pub const PARAMS: [P; 7] = [
+     P::color("color", BRICK).describe("Brick colour"),
+     P::color("panel", PANEL).describe("Side cladding colour"),
+     P::num("balconies", 1.0, 0.0, 1.0).describe("How many of the bays' floors have a balcony (0 none, 1 all)"),
+-    P::num("panes", 0.0, 0.0, 1.0).step(1.0).describe("Window glass: 0 day glazing (panes that mirror the view, drawn curtains, a few clear lights onto lit rooms: any renderer), 1 see-through panes over the rooms (needs the glass recipe and the see-through pass)"),
++    P::num("panes", 1.0, 0.0, 1.0).step(1.0).describe("Window glass: 1 see-through panes over furnished rooms, a third of them lamplit (the glass recipe and the see-through pass, as the balustrades already need), 0 day glazing (panes that mirror the view, drawn curtains, a few clear lights onto lit rooms: any renderer)"),
+ ];
+ 
+ /// The paved apron's top: the building stands on it.
+@@ -90,9 +105,11 @@ const T: f32 = 0.3;
+ const RECESS: f32 = 1.2;
+ /// The corner pier's frontage.
+ const PIER: f32 = 0.6;
+-/// The roof plate: its overhang past every wall and its depth.
+-const OVER: f32 = 0.7;
+-const PLATE: f32 = 0.48;
++/// The roof plate: its overhang past every wall (round 5: 0.5 m, so its
++/// shadow no longer streaks the top of the side panels) and its depth.
++const OVER: f32 = 0.5;
++/// Column 81 round 5: a slimmer edge (0.48 read as a heavy grey slab).
++const PLATE: f32 = 0.38;
+ /// The cladding's joints (m) and the panels' depth.
+ const JOINT: f32 = 0.014;
+ const SKIN: f32 = 0.04;
+@@ -102,11 +119,13 @@ const BED: f32 = 0.01;
+ /// joint, the joint's width; its face a few millimetres proud of the wall
+ /// plane, clear of the next wall's end at a corner.
+ const BRICKS: Bond = Bond { pitch: [0.3, 0.1], joint: 0.014, proud: 0.004, rough: 0.0 };
+-/// The split-face block: a standard unit, its face broken rough and proud
+-/// of the joints.
+-const BLOCKS: Bond = Bond { pitch: [0.4, 0.2], joint: 0.014, proud: 0.012, rough: 0.022 };
++/// The split-face block: a standard unit, its face broken a little and
++/// proud of the joints (column 81 round 5: the facets only just turned, so
++/// the face reads as a tight even split-face, not as light and dark
++/// triangles).
++const BLOCKS: Bond = Bond { pitch: [0.4, 0.2], joint: 0.012, proud: 0.012, rough: 0.006 };
+ /// The planters' stone cladding: split-face units a little longer.
+-const CLAD: Bond = Bond { pitch: [0.46, 0.2], joint: 0.014, proud: 0.012, rough: 0.022 };
++const CLAD: Bond = Bond { pitch: [0.46, 0.2], joint: 0.012, proud: 0.012, rough: 0.007 };
+ /// The triangles the laid brick may take (the server's object budget is
+ /// 100,000 for the whole building); over it the walls stay plain.
+ const BRICK_BUDGET: f32 = 60_000.0;
+@@ -147,6 +166,10 @@ struct Kit {
+     pane: [Mesh; 4],
+     /// A lit room's far wall and ceiling in warm lamplight.
+     lit: Mesh,
++    /// The rooms behind the glass by day (`panes`): far walls and
++    /// partitions in three muted tones, and the pictures and books on them.
++    room: [Mesh; 3],
++    art: [Mesh; 2],
+     curtain: Mesh,
+     floor: Mesh,
+     ceiling: Mesh,
+@@ -446,6 +469,14 @@ enum Kind {
+     Wide,
+ }
+ 
++/// The rooms behind a wall's openings (`panes`): furnished or plain, and
++/// how far along the wall they may reach.
++#[derive(Clone, Copy)]
++struct Rooms {
++    rich: bool,
++    span: [f32; 2],
++}
++
+ /// What one light of an opening shows by day.
+ #[derive(Clone, Copy, PartialEq)]
+ enum Light {
+@@ -515,9 +546,12 @@ fn drape(m: &mut Mesh, w: &Wall, u: [f32; 2], v: [f32; 2], d: [f32; 2], seed: u3
+ /// frame and mullions set back in the reveal, a sill, and light by light the
+ /// glazing: by day a pane that mirrors the sky, a drawn sheer curtain right
+ /// behind the glass, or clear glass onto a lamplit room (`panes`: one
+-/// see-through sheet over them all).
+-fn opening(k: &mut Kit, w: &Wall, u: [f32; 2], v: [f32; 2], kind: Kind, seed: u32, i: u32) {
+-    let f = 0.065;
++/// see-through sheet over them all, and a room behind it: [`Rooms`] says
++/// whether it is furnished and how far it may reach).
++#[allow(clippy::too_many_arguments)]
++fn opening(k: &mut Kit, w: &Wall, u: [f32; 2], v: [f32; 2], kind: Kind, seed: u32, i: u32, rooms: Rooms) {
++    // Round 5: chunkier frames and mullions, as the reference's.
++    let f = 0.08;
+     let fd = [-0.19, -0.1];
+     let (wd, ht) = (u[1] - u[0], v[1] - v[0]);
+     add(&mut k.frame, w.bx([u[0], u[0] + f], v, fd));
+@@ -535,7 +569,7 @@ fn opening(k: &mut Kit, w: &Wall, u: [f32; 2], v: [f32; 2], kind: Kind, seed: u3
+         Kind::Door | Kind::Wide => ([u[0] + f, u[0] + wd / 3.0, u[0] + wd * 2.0 / 3.0, u[1] - f], 3),
+     };
+     for &x in &xs[1..n] {
+-        add(&mut k.frame, w.bx([x - 0.032, x + 0.032], [v[0] + f, v[1] - f], md));
++        add(&mut k.frame, w.bx([x - 0.04, x + 0.04], [v[0] + f, v[1] - f], md));
+     }
+     add(&mut k.frame, w.bx([u[0] + f, u[1] - f], [ty - 0.03, ty + 0.03], md));
+     if low {
+@@ -620,7 +654,11 @@ fn opening(k: &mut Kit, w: &Wall, u: [f32; 2], v: [f32; 2], kind: Kind, seed: u3
+             _ => {}
+         }
+     }
+-    if lit {
++    if k.panes {
++        // Column 81 round 5: behind the see-through glass a room of its
++        // own, a third of them lamplit (no mirrored view painted in).
++        room(k, w, u, v, kind, seed, i, rooms);
++    } else if lit {
+         // The lamplit room behind the clear light: its far wall and its
+         // ceiling round the lamp, the lamp itself, by a door a floor lamp.
+         let floor = if v[0] < GF { 0.0 } else { GF + ((v[0] - GF) / FH).floor() * FH };
+@@ -652,6 +690,74 @@ fn ceiling_quad(x: [f32; 2], y: f32, z: [f32; 2]) -> Mesh {
+     m.finish()
+ }
+ 
++/// The room behind the opening `u` by `v` of wall `w` (`panes`, column 81
++/// round 5): its far wall a few metres in and a partition either side (so
++/// the glass shows a room at its own depth, never the far side of the
++/// building), in one of three muted tones by day or, in about a third of
++/// them, warm under a lamp, all within `rooms.span` along the wall. Where
++/// `rooms.rich` (the walls the reference shows) it is furnished: a
++/// picture on the far wall, a bookcase or a low
++/// cabinet, a sofa where a door shows the floor, and a pendant (glowing
++/// when lit, its shade pale and off by day) with the ceiling round it
++/// lamplit in a lit room, so each window looks into a different room.
++#[allow(clippy::too_many_arguments)]
++fn room(k: &mut Kit, w: &Wall, u: [f32; 2], v: [f32; 2], kind: Kind, seed: u32, i: u32, rooms: Rooms) {
++    let ground = v[0] < GF;
++    let floor = if ground { 0.0 } else { GF + ((v[0] - GF) / FH).floor() * FH };
++    let ceil = floor + if ground { GF } else { FH } - 0.31;
++    let id = seed ^ (i + 1).wrapping_mul(0x9E37_79B9);
++    let lit = sh::rnd(id, 0, 11) < 0.34;
++    let d = sh::range(id, 1, 11, 2.7, 4.0);
++    let ua = (u[0] - sh::range(id, 2, 11, 0.35, 1.0)).max(rooms.span[0].min(u[0] - 0.05));
++    let ub = (u[1] + sh::range(id, 3, 11, 0.35, 1.0)).min(rooms.span[1].max(u[1] + 0.05));
++    let tone = (sh::rnd(id, 4, 11) * 3.0) as usize % 3;
++    let wall = |k: &mut Kit, m: Mesh| add(if lit { &mut k.lit } else { &mut k.room[tone] }, m);
++    wall(k, w.bx([ua - 0.1, ub + 0.1], [floor, ceil], [-d - 0.1, -d]));
++    wall(k, w.bx([ua - 0.1, ua], [floor, ceil], [-d, -T - 0.02]));
++    wall(k, w.bx([ub, ub + 0.1], [floor, ceil], [-d, -T - 0.02]));
++    if !rooms.rich {
++        return;
++    }
++    let um = (u[0] + u[1]) * 0.5;
++    // A picture on the far wall, off to one side: a dark frame round a
++    // canvas in one of two muted colours.
++    let pu = um + sh::range(id, 5, 11, -0.7, 0.7);
++    let (pw, ph) = (sh::range(id, 6, 11, 0.5, 0.95), sh::range(id, 7, 11, 0.4, 0.7));
++    let py = floor + sh::range(id, 8, 11, 1.3, 1.6);
++    add(&mut k.frame, w.bx([pu - pw * 0.5, pu + pw * 0.5], [py, py + ph], [-d + 0.002, -d + 0.03]));
++    add(&mut k.art[(id >> 3) as usize % 2], w.bx([pu - pw * 0.5 + 0.035, pu + pw * 0.5 - 0.035], [py + 0.035, py + ph - 0.035], [-d + 0.004, -d + 0.034]));
++    // A bookcase or a low cabinet against the far wall, to the other side.
++    let side = if pu < um { 1.0 } else { -1.0 };
++    let cu = um + side * sh::range(id, 9, 11, 0.6, 1.1);
++    if sh::rnd(id, 10, 11) < 0.55 {
++        add(&mut k.wood, w.bx([cu - 0.45, cu + 0.45], [floor, floor + 2.1], [-d + 0.002, -d + 0.36]));
++        for s in 0..4u32 {
++            let y = floor + 0.12 + 0.5 * s as f32;
++            add(&mut k.art[(s as usize + tone) % 2], w.bx([cu - 0.4, cu + sh::range(id, 12 + s, 11, 0.1, 0.4)], [y, y + 0.3], [-d + 0.04, -d + 0.37]));
++        }
++    } else {
++        add(&mut k.wood, w.bx([cu - 0.7, cu + 0.7], [floor, floor + 0.8], [-d + 0.002, -d + 0.45]));
++        add(&mut k.lit, w.bx([cu - 0.2, cu + 0.2], [floor + 0.8, floor + 1.25], [-d + 0.1, -d + 0.3]));
++    }
++    // Where a door shows the floor, a sofa facing out.
++    if (kind == Kind::Door || kind == Kind::Wide) && sh::rnd(id, 16, 11) < 0.8 {
++        sofa(k, w, [um - 0.95, um + 0.95], floor, -d + 0.05);
++    }
++    // A pendant over the room, a metre or two in from the glass.
++    let lu = um + sh::range(id, 17, 11, -0.5, 0.5);
++    let lp = w.at(lu, ceil, -sh::range(id, 18, 11, 1.1, 1.8));
++    let drop = sh::range(id, 19, 11, 0.45, 0.75);
++    add(&mut k.frame, b::rod(lp, [lp[0], lp[1] - drop, lp[2]], 0.012, 4));
++    let mut shade = sh::frustum(0.24, 0.09, 0.22, 10);
++    geo::transform(&mut shade, [1.0; 3], [lp[0], lp[1] - drop - 0.2, lp[2]]);
++    add(if lit { &mut k.warm } else { &mut k.sofa }, shade);
++    if lit {
++        // The ceiling round it in the lamp's warm light.
++        let (a, c) = (w.at(um - 1.5, ceil - 0.01, -0.4), w.at(um + 1.5, ceil - 0.01, -d + 0.1));
++        add(&mut k.lit, ceiling_quad([a[0].min(c[0]), a[0].max(c[0])], a[1], [a[2].min(c[2]), a[2].max(c[2])]));
++    }
++}
++
+ /// A sofa inside wall `w` facing out over `u`, on the floor at `v`, its
+ /// back `d` inside the face.
+ fn sofa(k: &mut Kit, w: &Wall, u: [f32; 2], v: f32, d: f32) {
+@@ -699,6 +805,8 @@ fn chair(k: &mut Kit, w: &Wall, u: f32, v: f32, d: f32, face: f32) {
+     add(&mut k.rail, w.bx([u - s, u + s], [v + 0.42, v + 0.46], [d - s, d + s]));
+     let bu = if face > 0.0 { [u - s, u - s + 0.04] } else { [u + s - 0.04, u + s] };
+     add(&mut k.rail, w.bx(bu, [v + 0.46, v + 0.88], [d - s, d + s]));
++    // Round 5: a pale seat cushion, so the chair reads through the glass.
++    add(&mut k.sofa, w.bx([u - s + 0.03, u + s - 0.03], [v + 0.46, v + 0.53], [d - s + 0.03, d + s - 0.03]));
+     for (a, c) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+         let (pu, pd) = (u + a * (s - 0.02), d + c * (s - 0.02));
+         add(&mut k.rail, w.bx([pu - 0.015, pu + 0.015], [v, v + 0.42], [pd - 0.015, pd + 0.015]));
+@@ -776,12 +884,14 @@ fn balcony(k: &mut Kit, w: &Wall, u: [f32; 2], v: f32, depth: f32, seed: u32, i:
+             if on(1, 0.95) {
+                 leafy(k, w.at(a + 0.45, v + 0.02, fd - 0.45), sh::range(id, 2, 3, 1.15, 1.4), id, 2, false);
+             }
+-            if on(2, 0.9) {
++            if on(2, 1.0) {
++                // Round 5: two lounge chairs either side of the little table.
+                 lounge(k, w, c - 1.1, v + 0.02, dm - 0.1);
+                 bistro(k, w, c - 0.35, v + 0.02, dm + 0.25, 0.22);
++                lounge(k, w, mid - 0.2, v + 0.02, dm - 0.1);
+             }
+             if on(3, 0.6) {
+-                leafy(k, w.at(mid - 0.6, v + 0.02, 0.35), 0.75, id, 3, true);
++                leafy(k, w.at(mid - 1.0, v + 0.02, 0.35), 0.75, id, 3, true);
+             }
+         }
+         2 => {
+@@ -802,9 +912,10 @@ fn balcony(k: &mut Kit, w: &Wall, u: [f32; 2], v: f32, depth: f32, seed: u32, i:
+             if on(2, 0.9) {
+                 leafy(k, w.at(c - 0.45, v + 0.02, fd - 0.45), sh::range(id, 6, 3, 1.0, 1.3), id, 4, false);
+             }
+-            if on(3, 0.8) {
++            if on(3, 1.0) {
+                 bistro(k, w, mid + 0.2, v + 0.02, dm, 0.32);
+                 chair(k, w, mid - 0.45, v + 0.02, dm, 1.0);
++                chair(k, w, mid + 0.85, v + 0.02, dm, -1.0);
+             }
+         }
+     }
+@@ -926,28 +1037,29 @@ fn planter(k: &mut Kit, w: &Wall, u: [f32; 2], d: [f32; 2], hgt: f32, seed: u32,
+         let hh = r * sh::range(seed, i, 74, 0.85, 1.2);
+         let c = w.at(uu, soil + hh * 0.72, dd);
+         let what = sh::rnd(seed, i, 75);
+-        if what < 0.4 {
+-            // A hydrangea: a loose light-green bush under big round heads
+-            // of cream florets (round 4: fewer, fuller heads, as the
+-            // reference's mopheads).
+-            add(&mut k.plants[1], tufted(sh::blob([r, hh, r], c, 0.75, seed.wrapping_add(i * 19), 2), c, seed ^ i));
+-            let heads = 4 + (sh::rnd(seed, i, 77) * 4.0) as u32;
++        if what < 0.42 {
++            // A hydrangea: a loose light-green bush of leaf clumps under
++            // big mophead heads of cream florets (round 5: each head a
++            // bumpy dome a third of a metre across, set into the bush, not
++            // round 4's small white dots).
++            bush(&mut k.plants[1], c, r, hh, seed.wrapping_add(i * 19), 4);
++            let heads = 3 + (sh::rnd(seed, i, 77) * 3.0) as u32;
+             for h in 0..heads {
+-                let a = sh::rnd(seed, i * 8 + h, 78) * std::f32::consts::TAU;
+-                let up = sh::range(seed, i * 8 + h, 79, 0.3, 0.92);
+-                let rr = (1.0 - up * up).sqrt() * r * 0.92;
+-                let p = [c[0] + rr * a.cos(), c[1] + up * hh * 0.95, c[2] + rr * a.sin()];
+-                let fr = sh::range(seed, i * 8 + h, 80, 0.1, 0.15);
++                let a = (h as f32 + sh::rnd(seed, i * 8 + h, 78)) * std::f32::consts::TAU / heads as f32;
++                let up = sh::range(seed, i * 8 + h, 79, 0.35, 0.85);
++                let rr = (1.0 - up * up).sqrt() * r * 0.8;
++                let p = [c[0] + rr * a.cos(), c[1] + up * hh * 0.85, c[2] + rr * a.sin()];
++                let fr = sh::range(seed, i * 8 + h, 80, 0.13, 0.18);
+                 let tint = usize::from(sh::rnd(seed, i * 8 + h, 81) < 0.3);
+-                add(&mut k.flowers[tint], sh::blob([fr, fr * 0.8, fr], p, 0.6, seed.wrapping_add(i * 8 + h), 0));
++                add(&mut k.flowers[tint], tufted(sh::blob([fr, fr * 0.78, fr], p, 0.9, seed.wrapping_add(i * 8 + h), 1), p, seed ^ (i * 8 + h)));
+             }
+-        } else if what < 0.82 {
+-            // A rounded shrub of two lobes, the lower one darker, their
+-            // outlines broken into leafy tufts.
+-            add(&mut k.plants[0], tufted(sh::blob([r, hh, r], c, 0.75, seed.wrapping_add(i * 19), 2), c, seed ^ (i * 7)));
++        } else if what < 0.9 {
++            // A loose shrub: clumps of leaves in two greens, the lower ones
++            // darker, gaps between them (round 5: no more smooth balls).
++            bush(&mut k.plants[0], c, r, hh, seed.wrapping_add(i * 19), 4);
+             let side = if sh::rnd(seed, i, 82) < 0.5 { -1.0 } else { 1.0 };
+-            let c2 = w.at(uu + side * r * 0.75, soil + hh * 0.42, dd + 0.1);
+-            add(&mut k.plants[2], tufted(sh::blob([r * 0.72, hh * 0.6, r * 0.72], c2, 0.75, seed.wrapping_add(i * 23), 1), c2, seed ^ (i * 11)));
++            let c2 = w.at(uu + side * r * 0.7, soil + hh * 0.4, dd + 0.1);
++            bush(&mut k.plants[2], c2, r * 0.7, hh * 0.6, seed.wrapping_add(i * 23), 2);
+         } else {
+             // A small conifer: a dwarf spruce's narrow cone.
+             add(&mut k.plants[2], spire(w.at(uu, soil - 0.04, dd), 0.22, 0.95, seed.wrapping_add(i * 29)));
+@@ -984,6 +1096,21 @@ fn rosette(k: &mut Kit, at: [f32; 3], s: f32, seed: u32, tone: usize) {
+     }
+ }
+ 
++/// A loose shrub into `m` (column 81 round 5): `n` leaf clumps of their own
++/// sizes scattered through the mound round `c` (`r` across, `hh` high),
++/// each with its outline tufted, so it reads as clusters of leaves with
++/// gaps and shadow between them, not as one smooth ball.
++fn bush(m: &mut Mesh, c: [f32; 3], r: f32, hh: f32, seed: u32, n: u32) {
++    for j in 0..n {
++        let a = (j as f32 + sh::rnd(seed, j, 83) * 0.8) * std::f32::consts::TAU / n as f32;
++        let up = sh::range(seed, j, 84, -0.3, 0.7);
++        let out = (1.0 - up * up).max(0.0).sqrt() * sh::range(seed, j, 85, 0.3, 0.58);
++        let p = [c[0] + out * r * a.cos(), c[1] + up * hh * 0.5, c[2] + out * r * a.sin()];
++        let s = sh::range(seed, j, 86, 0.5, 0.68);
++        add(m, tufted(sh::blob([r * s, hh * s * 0.85, r * s], p, 0.95, seed.wrapping_add(j * 7), 1), p, seed ^ (j * 13 + 5)));
++    }
++}
++
+ /// A shrub's mound `m` round its centre `c` with its outline broken into
+ /// leafy tufts (column 81 round 4): every vertex pushed out or in a little,
+ /// so the edge reads as leaves against the light, not a smooth ball.
+@@ -1081,11 +1208,17 @@ struct Face {
+     w: Wall,
+     /// Openings `[u0, u1, v0, v1]` and their kinds.
+     holes: Vec<([f32; 4], Kind)>,
++    /// Its rooms are furnished (the front and the left side; the right side
++    /// and the back keep plain rooms, within the triangle budget).
++    rich: bool,
++    /// How far along the wall its rooms may reach: inside the walls either
++    /// end (and on the left side short of the front bays' recess).
++    span: [f32; 2],
+ }
+ 
+ impl Face {
+     fn new(w: Wall) -> Self {
+-        Face { w, holes: Vec::new() }
++        Face { w, holes: Vec::new(), rich: true, span: [T + 0.12, w.len - T - 0.12] }
+     }
+ 
+     fn rects(&self) -> Vec<[f32; 4]> {
+@@ -1140,7 +1273,7 @@ impl Face {
+             None => k.brickwork(w, [0.0, w.len], [GF, top], &rects, &heads, seed),
+         }
+         for (i, (r, kind)) in self.holes.iter().enumerate() {
+-            opening(k, w, [r[0], r[1]], [r[2], r[3]], *kind, seed, i as u32);
++            opening(k, w, [r[0], r[1]], [r[2], r[3]], *kind, seed, i as u32, Rooms { rich: self.rich, span: self.span });
+         }
+     }
+ }
+@@ -1186,6 +1319,7 @@ pub fn generate(v: &Values, seed: u32) -> Output {
+     lf.windows(&[panel_from * 0.62], 0.75, [0.95, 2.5], floors, true);
+     let span = depth - panel_from;
+     lf.windows(&[panel_from + span * 0.26, panel_from + span * 0.72], 1.8, [0.95, 2.5], floors, true);
++    lf.span[1] = depth - RECESS - T - 0.12;
+     lf.build(&mut k, h, Some([panel_from, depth]), floors, seed ^ 0x11);
+ 
+     // The corner pier and its return.
+@@ -1229,11 +1363,13 @@ pub fn generate(v: &Values, seed: u32) -> Output {
+ 
+     // The right side and the back: plain brick with windows.
+     let mut fr = Face::new(right);
++    fr.rich = false;
+     let nr = ((right.len - 2.0) / 3.6).round().max(1.0) as u32;
+     let ur: Vec<f32> = (0..nr).map(|c| 1.0 + (right.len - 2.0) * (c as f32 + 0.5) / nr as f32).collect();
+     fr.windows(&ur, 1.6, [0.9, 2.5], floors, true);
+     fr.build(&mut k, h, None, floors, seed ^ 0x55);
+     let mut fk = Face::new(back);
++    fk.rich = false;
+     let nb = ((width - 3.0) / 3.6).round().max(1.0) as u32;
+     let ub: Vec<f32> = (0..nb).map(|c| 1.5 + (width - 3.0) * (c as f32 + 0.5) / nb as f32).collect();
+     fk.windows(&ub, 1.8, [0.9, 2.5], floors, true);
+@@ -1260,11 +1396,12 @@ pub fn generate(v: &Values, seed: u32) -> Output {
+             balcony(&mut k, &bay_a, [0.12, la - 0.12], y, RECESS + 0.4, seed ^ 0x77, j, furnish);
+             balcony(&mut k, &bay_b, [0.12, lb + 0.35], y, RECESS + 0.4, seed ^ 0x78, j + 50, furnish);
+         }
+-        // A sofa behind each bay's door.
+-        if sh::rnd(seed, j, 90) < 0.8 * furnish {
++        // A sofa behind each bay's door (with `panes` the doors' own rooms
++        // are furnished).
++        if !k.panes && sh::rnd(seed, j, 90) < 0.8 * furnish {
+             sofa(&mut k, &bay_a, [1.0, 3.0], y, -3.45);
+         }
+-        if sh::rnd(seed, j, 91) < 0.8 * furnish {
++        if !k.panes && sh::rnd(seed, j, 91) < 0.8 * furnish {
+             sofa(&mut k, &bay_b, [1.2, 3.2], y, -3.45);
+         }
+     }
+@@ -1327,7 +1464,7 @@ impl Face {
+         k.blockwork(w, [0.0, w.len], [0.0, GF], &rects, seed);
+         k.brickwork(w, [0.0, w.len], [GF, top], &rects, &self.heads(), seed);
+         for (i, (r, kind)) in self.holes.iter().enumerate() {
+-            opening(k, w, [r[0], r[1]], [r[2], r[3]], *kind, seed, i as u32);
++            opening(k, w, [r[0], r[1]], [r[2], r[3]], *kind, seed, i as u32, Rooms { rich: self.rich, span: self.span });
+         }
+         // The entrance screen, set back, in dark frames: posts between the
+         // side lights and the doors, a transom, the side lights' sills.
+@@ -1373,7 +1510,12 @@ impl Face {
+                 });
+             }
+         }
+-        add(&mut k.lobby_wall, w.bx([u0, u1], [3.0, 3.06], [back, 0.0]));
++        // Round 5: the recess's ceiling dark round two warm downlights.
++        add(&mut k.soffit, w.bx([u0, u1], [3.0, 3.06], [back, 0.0]));
++        for a in [0.3f32, 0.7] {
++            let p = w.at(u0 + (u1 - u0) * a, 2.995, back * 0.5);
++            add(&mut k.warm, ceiling_quad([p[0] - 0.09, p[0] + 0.09], p[1], [p[2] - 0.09, p[2] + 0.09]));
++        }
+         add(&mut k.lobby, w.bx([u0, u1], [0.0, 0.02], [back, 0.0]));
+         // The lobby: cream walls (on the far one a timber panel, a lift's
+         // dark doorway and steel doors, a console under a lamp), a
+@@ -1403,16 +1545,17 @@ impl Face {
+             add(&mut k.frame, w.bx([x - 0.1, x + 0.1], [1.75, 2.5], [0.03, 0.13]));
+             add(&mut k.warm, w.bx([x - 0.07, x + 0.07], [1.8, 2.45], [0.1, 0.16]));
+         }
+-        // The canopy: a dark box on the wall under a cap flashing, its
+-        // soffit lamplit round three downlights.
++        // The canopy: a deep dark box on the wall (round 5: a fascia about
++        // 0.6 m deep, as the reference's, not round 4's thin grey slab), a
++        // slim cap over it, its dark soffit set with four warm downlights.
+         let (ca, cb) = (u0 - 1.6, u1 + 1.6);
+-        let cy = GF - 0.02;
+-        add(&mut k.fascia, w.bx([ca, cb], [cy - 0.42, cy], [0.0, 1.75]));
+-        add(&mut k.cap, w.bx([ca - 0.03, cb + 0.03], [cy - 0.06, cy + 0.02], [0.0, 1.78]));
+-        add(&mut k.lobby_wall, w.bx([ca + 0.08, cb - 0.08], [cy - 0.44, cy - 0.42], [0.08, 1.67]));
+-        for a in 0..3u32 {
+-            let p = w.at(ca + 1.2 + (cb - ca - 2.4) * a as f32 / 2.0, cy - 0.445, 0.9);
+-            add(&mut k.warm, ceiling_quad([p[0] - 0.11, p[0] + 0.11], p[1], [p[2] - 0.11, p[2] + 0.11]));
++        let cy = GF + 0.04;
++        add(&mut k.fascia, w.bx([ca, cb], [cy - 0.6, cy], [0.0, 1.9]));
++        add(&mut k.cap, w.bx([ca - 0.02, cb + 0.02], [cy - 0.03, cy + 0.015], [0.0, 1.92]));
++        add(&mut k.soffit, w.bx([ca + 0.08, cb - 0.08], [cy - 0.62, cy - 0.6], [0.08, 1.82]));
++        for a in 0..4u32 {
++            let p = w.at(ca + 1.0 + (cb - ca - 2.0) * a as f32 / 3.0, cy - 0.625, 1.0);
++            add(&mut k.warm, ceiling_quad([p[0] - 0.1, p[0] + 0.1], p[1], [p[2] - 0.1, p[2] + 0.1]));
+         }
+     }
+ }
+@@ -1468,7 +1611,8 @@ fn parts(k: Kit, v: &Values, seed: u32) -> Output {
+     let clean = |c: [f32; 3], o: u32| precast(c, o).number(5, 0.0).number(7, 0.0);
+     // Round 4: the panels evenly cast (a faint mottle, not round 3's dark
+     // streaks and blotches).
+-    push(&mut parts, k.panel, clean(panel_rgb, 3).number(1, 0.1));
++    // Round 5: fainter still (the reference's panels are clean and even).
++    push(&mut parts, k.panel, clean(panel_rgb, 3).number(1, 0.04));
+     push(&mut parts, k.backing, clean(mul(panel_rgb, [0.3, 0.3, 0.31]), 4));
+     // The laid masonry (High and Ultra): fired clay as a fine granular
+     // stone with a few pits, a common tone, a burnt one and an orange one
+@@ -1479,15 +1623,17 @@ fn parts(k: Kit, v: &Values, seed: u32) -> Output {
+     for (i, (m, c)) in k.bricks.into_iter().zip([[1.0, 1.0, 1.0], [0.87, 0.86, 0.87], [1.08, 1.1, 1.09]]).enumerate() {
+         push(&mut parts, m, fired(mul(brick_rgb, c), 40 + i as u32));
+     }
+-    push(&mut parts, k.mortar, pale([0.24, 0.215, 0.185], 43));
++    push(&mut parts, k.mortar, pale([0.22, 0.19, 0.15], 43));
+     // The rooms' side of the outside walls: a cool dim plaster, as a room
+     // reads by day from outside.
+     push(&mut parts, k.lining, sp::WALL_PAINT_MATTE.tint([0.1, 0.105, 0.115]).seed(seed ^ 46));
+     let split = |c: [f32; 3], o: u32| sp::ROCK_LIMESTONE.variant(0).extras(0).set_colour(0, c).set_colour(1, mul(c, [0.86, 0.86, 0.86])).set_colour(2, mul(c, [1.14, 1.14, 1.13])).number(1, 0.0).number(3, 0.25).number(7, 0.45).seed(seed ^ o).scale(1.0);
+-    for (i, (m, c)) in k.blocks.into_iter().zip([[0.13, 0.12, 0.107], [0.11, 0.101, 0.09], [0.15, 0.139, 0.125], [0.075, 0.07, 0.064]]).enumerate() {
++    // Round 5: a neutral charcoal, a little darker, its three tones close
++    // (round 4's were warm and spread wide, so the base read blotchy).
++    for (i, (m, c)) in k.blocks.into_iter().zip([[0.07, 0.069, 0.067], [0.064, 0.063, 0.061], [0.077, 0.076, 0.074], [0.05, 0.049, 0.048]]).enumerate() {
+         push(&mut parts, m, split(c, 44 + i as u32));
+     }
+-    for (i, (m, c)) in k.clad.into_iter().zip([[0.125, 0.118, 0.11], [0.098, 0.093, 0.087]]).enumerate() {
++    for (i, (m, c)) in k.clad.into_iter().zip([[0.08, 0.079, 0.076], [0.068, 0.067, 0.065]]).enumerate() {
+         push(&mut parts, m, split(c, 56 + i as u32));
+     }
+     // Round 4: sills, copings and slabs cast clean too (round 3's pores
+@@ -1498,28 +1644,43 @@ fn parts(k: Kit, v: &Values, seed: u32) -> Output {
+     push(&mut parts, k.planter, precast([0.04, 0.04, 0.04], 7));
+     push(&mut parts, k.frame, sp::METAL_ALUMINIUM.tint([0.035, 0.036, 0.038]).seed(seed ^ 8));
+     push(&mut parts, k.rail, sp::METAL_ALUMINIUM.tint([0.03, 0.031, 0.033]).seed(seed ^ 9));
+-    push(&mut parts, k.fascia, sp::WALL_PAINT_MATTE.tint([0.065, 0.067, 0.072]).seed(seed ^ 10));
+-    // The cap flashings: pale coated aluminium, a thin bright line over the
+-    // dark fascia and the canopy.
+-    push(&mut parts, k.cap, sp::METAL_ALUMINIUM.tint([0.26, 0.265, 0.27]).seed(seed ^ 25));
++    // Round 5: the fascia and the canopy a deep charcoal, their cap
++    // flashings a dark grey just lighter (round 4's pale caps and mid grey
++    // fascia read as a grey slab).
++    push(&mut parts, k.fascia, sp::WALL_PAINT_MATTE.tint([0.04, 0.041, 0.044]).seed(seed ^ 10));
++    push(&mut parts, k.cap, sp::METAL_ALUMINIUM.tint([0.1, 0.102, 0.106]).seed(seed ^ 25));
+     // The plant unit's casing and louvres in a mid grey over its dark body.
+     push(&mut parts, k.plant_room, sp::WALL_PAINT_MATTE.tint([0.1, 0.102, 0.108]).seed(seed ^ 11));
+     push(&mut parts, k.steel, sp::METAL_STEEL_BRUSHED.tint([0.2, 0.205, 0.21]).seed(seed ^ 12));
+     push(&mut parts, k.soffit, sp::PLASTER_WHITE.tint([0.05, 0.047, 0.043]).seed(seed ^ 13));
+     push(&mut parts, k.roof, sp::GROUND_GRAVEL_SCREE.tint([0.12, 0.12, 0.12]).seed(seed ^ 14).scale(0.8));
+-    // Inside: wood-toned floors, ceilings and walls dim as rooms are by
+-    // day behind their openings, greige sofas, walnut tables; a lit room's
+-    // far wall and ceiling in warm lamplight; sheer off-white curtains.
++    // Inside: wood-toned floors, walls dim as rooms are by day behind their
++    // openings, greige sofas, walnut tables; a lit room's far wall and
++    // ceiling in warm lamplight; sheer off-white curtains. Round 5: white
++    // ceilings, as the see-through glass shows them from below.
+     push(&mut parts, k.floor, sp::WALL_PAINT_MATTE.tint([0.07, 0.05, 0.035]).seed(seed ^ 15));
+-    push(&mut parts, k.ceiling, sp::PLASTER_WHITE.tint([0.11, 0.115, 0.125]).seed(seed ^ 16));
++    push(&mut parts, k.ceiling, sp::PLASTER_WHITE.tint([0.3, 0.3, 0.31]).seed(seed ^ 16));
+     push(&mut parts, k.wall, sp::WALL_PAINT_MATTE.tint([0.09, 0.09, 0.095]).seed(seed ^ 17));
+     push(&mut parts, k.sofa, sp::WALL_PAINT_MATTE.tint([0.42, 0.4, 0.36]).seed(seed ^ 18));
+     push(&mut parts, k.wood, sp::WALL_PAINT_MATTE.tint([0.12, 0.07, 0.04]).seed(seed ^ 19));
+-    push(&mut parts, k.lit, sp::WALL_PAINT_MATTE.tint([0.36, 0.25, 0.13]).seed(seed ^ 59));
+-    push(&mut parts, k.curtain, sp::PLASTER_WHITE.tint([0.2, 0.2, 0.194]).seed(seed ^ 20));
+-    // The lobby: a darker stone floor under amber walls.
+-    push(&mut parts, k.lobby, sp::ROCK_LIMESTONE.variant(0).extras(0).set_colour(0, [0.13, 0.105, 0.075]).number(1, 0.0).number(3, 0.4).number(7, 0.0).seed(seed ^ 21).scale(1.0));
+-    push(&mut parts, k.lobby_wall, sp::WALL_PAINT_MATTE.tint([0.21, 0.115, 0.045]).seed(seed ^ 22));
++    push(&mut parts, k.lit, sp::WALL_PAINT_MATTE.tint([0.34, 0.25, 0.15]).seed(seed ^ 59));
++    // Round 5: the rooms by day: a greige, a cool grey and a warm white,
++    // pale as daylit rooms (darker, they read as black holes beside the
++    // reference's bright glass); the pictures and book spines in a muted
++    // blue and an ochre.
++    for (i, (m, c)) in k.room.into_iter().zip([[0.2, 0.186, 0.168], [0.165, 0.175, 0.19], [0.24, 0.22, 0.19]]).enumerate() {
++        push(&mut parts, m, sp::WALL_PAINT_MATTE.tint(c).seed(seed ^ (61 + i as u32)));
++    }
++    for (i, (m, c)) in k.art.into_iter().zip([[0.09, 0.12, 0.16], [0.3, 0.2, 0.09]]).enumerate() {
++        push(&mut parts, m, sp::WALL_PAINT_MATTE.tint(c).seed(seed ^ (64 + i as u32)));
++    }
++    // Sheers: a bright off-white (round 5: round 4's grey read as flat
++    // strips).
++    push(&mut parts, k.curtain, sp::PLASTER_WHITE.tint([0.4, 0.4, 0.385]).seed(seed ^ 20));
++    // The lobby (round 5): a pale stone floor under warm cream walls, lit
++    // (round 4's amber read as an opaque orange-brown fill).
++    push(&mut parts, k.lobby, sp::ROCK_LIMESTONE.variant(0).extras(0).set_colour(0, [0.3, 0.27, 0.22]).number(1, 0.0).number(3, 0.4).number(7, 0.0).seed(seed ^ 21).scale(1.0));
++    push(&mut parts, k.lobby_wall, sp::WALL_PAINT_MATTE.tint([0.42, 0.35, 0.26]).seed(seed ^ 22));
+     push(&mut parts, k.warm, sp::GLOW_LAMP_WARM.set_colour(0, [1.0, 0.8, 0.52]).seed(seed ^ 23));
+     push(&mut parts, k.pot, sp::WALL_PAINT_MATTE.tint([0.11, 0.11, 0.11]).seed(seed ^ 24));
+     // Shrubs: the moss's fine leafy cushion in deep greens; hydrangea
+@@ -1544,7 +1705,9 @@ fn parts(k: Kit, v: &Values, seed: u32) -> Output {
+     // See-through glass last (drawn over what is behind it): the windows'
+     // clear panes (`panes` 1) and the balconies' grey-green balustrade
+     // glass (always: a tinted gloss where there is no see-through pass).
+-    push(&mut parts, k.glass, sp::GLASS_WINDOW_CLEAR.set_colour(0, [0.05, 0.06, 0.065]).extras(0).number(0, 1.0).number(1, 0.098).seed(seed ^ 38).scale(3.0).see_through());
++    // Round 5: the window glass a pale grey-blue body, a faint veil of the
++    // sky over the room behind.
++    push(&mut parts, k.glass, sp::GLASS_WINDOW_CLEAR.set_colour(0, [0.5, 0.55, 0.58]).extras(0).number(0, 1.0).number(1, 0.098).seed(seed ^ 38).scale(3.0).see_through());
+     // Round 4: a pale grey-green body, so the sheets read light and clear
+     // as the reference's, not as a dark smoked tint over the balcony.
+     push(&mut parts, k.rail_glass, sp::GLASS_WINDOW_CLEAR.set_colour(0, [0.6, 0.68, 0.66]).extras(0).number(0, 1.0).number(1, 0.2).seed(seed ^ 39).scale(3.0).see_through());
+@@ -1571,31 +1734,62 @@ mod tests {
+         // A block ground floor and four brick floors, the plant on the roof.
+         let roof = BASE + GF + 4.0 * FH;
+         assert!(hi_b[1] > roof + PLATE && hi_b[1] < roof + 4.0, "top at {}", hi_b[1]);
+-        // By default only the balustrades' glass is see-through; with
+-        // `panes` the windows' glass too, every other part opaque.
++        // By default (`panes` 1) the windows' and the balustrades' glass are
++        // see-through; with `panes` 0 only the balustrades', every other
++        // part opaque.
+         let blends = |o: &Output| {
+             let Output::Parts(ps) = o else { panic!("parts") };
+             ps.iter().filter(|p| p.surface.is_some_and(|s| s.blend)).count()
+         };
+-        assert_eq!(blends(&hi), 1, "the balustrades' glass by default");
++        assert_eq!(blends(&hi), 2, "two glazing parts by default");
+         let mut v = Values::defaults(PARAMS.as_ref());
+-        v.set("panes", evani_procedural::spec::Value::F32(1.0));
+-        assert_eq!(blends(&generate(&v, 7)), 2, "two glazing parts");
++        v.set("panes", evani_procedural::spec::Value::F32(0.0));
++        assert_eq!(blends(&generate(&v, 7)), 1, "the balustrades' glass under day glazing");
+     }
+ 
+     #[test]
+     fn the_glazing_reads_by_day_without_a_see_through_pass() {
+-        // By day every opening is closed by panes, curtains or a lit room,
+-        // none of them see-through; with `panes` the day panes give way to
+-        // the see-through window glass.
++        // Under day glazing (`panes` 0) every opening is closed by panes,
++        // curtains or a lit room, none of them see-through; by default the
++        // day panes give way to the see-through window glass over rooms.
+         let glossy = |o: &Output| {
+             let Output::Parts(ps) = o else { panic!("parts") };
+             ps.iter().filter(|p| p.surface.is_some_and(|s| !s.blend && s.block[0] == 8 && s.block[1] == 5 && s.number_of(0) < 0.35)).count()
+         };
+-        assert_eq!(glossy(&make(1.0)), 4, "four bands of the reflected view");
++        assert_eq!(glossy(&make(1.0)), 0, "no day glazing under see-through panes");
++        let mut v = Values::defaults(PARAMS.as_ref());
++        v.set("panes", evani_procedural::spec::Value::F32(0.0));
++        assert_eq!(glossy(&generate(&v, 7)), 4, "four bands of the reflected view");
++    }
++
++    #[test]
++    fn every_window_looks_into_a_room() {
++        // Column 81 round 5: by default each opening has a room behind it,
++        // about a third of them lamplit (a glowing pendant), the rest by
++        // day; with `panes` 0 no room walls are built.
++        let w = Wall { o: [0.0, BASE, 0.0], t: [1.0, 0.0, 0.0], n: [0.0, 0.0, 1.0], len: 30.0 };
++        let mut k = Kit { panes: true, ..Kit::default() };
++        let (mut lit, mut dim) = (0, 0);
++        for i in 0..60u32 {
++            let (before_lit, before_dim) = (k.warm.indices.len(), k.room.iter().map(|m| m.indices.len()).sum::<usize>());
++            room(&mut k, &w, [1.0, 2.8], [GF + 0.5, GF + 2.75], Kind::Window, 7, i, Rooms { rich: true, span: [0.4, 29.6] });
++            if k.warm.indices.len() > before_lit {
++                lit += 1;
++            }
++            if k.room.iter().map(|m| m.indices.len()).sum::<usize>() > before_dim {
++                dim += 1;
++            }
++        }
++        assert_eq!(lit + dim, 60, "every room lit or by day");
++        assert!((12..=30).contains(&lit), "{lit} of 60 rooms lamplit");
++        assert!(!k.art[0].indices.is_empty() && !k.art[1].indices.is_empty() && !k.wood.indices.is_empty(), "pictures and furniture");
+         let mut v = Values::defaults(PARAMS.as_ref());
+-        v.set("panes", evani_procedural::spec::Value::F32(1.0));
+-        assert_eq!(glossy(&generate(&v, 7)), 0, "no day glazing under see-through panes");
++        v.set("panes", evani_procedural::spec::Value::F32(0.0));
++        let walls = |o: &Output| {
++            let Output::Parts(ps) = o else { panic!("parts") };
++            ps.len()
++        };
++        assert!(walls(&make(1.0)) > walls(&generate(&v, 7)), "the rooms' own parts only with panes");
+     }
+ 
+     #[test]
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/apartment.rs b/examples/proc-field/kits/evani-kit-proc-field/src/apartment.rs
+index c585c57682849df10085886567e5d87521d9444b..3f46954722f7652b4a48b906d19b952466942e31 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/apartment.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/apartment.rs
+@@ -51,16 +51,21 @@ const BACKDROP: [f32; 3] = [0.663, 0.659, 0.659];
+ /// The reference view: heading (from +z towards +x; the block's front faces
+ /// +z, its left side -x), elevation (degrees; under the aim), distance (m),
+ /// aim and lens.
++/// Column 81 round 5: 3% nearer and the aim 0.65 m to the right, so the
++/// block fills the frame's height as the reference's (0.88, round 4's
++/// 0.855) and stands a little left of centre (0.48).
+ const YAW: f32 = -30.9;
+ const EL: f32 = -7.9;
+-const DIST: f32 = 59.66;
+-const AIM: [f32; 3] = [0.0, 9.77, 0.7];
++const DIST: f32 = 58.0;
++const AIM: [f32; 3] = [0.55, 9.77, 1.03];
+ const FOV: f32 = 21.5;
+ /// The studio's light: a soft key from the front-left, over the camera's
+ /// shoulder (the reference's front lit, its left side a little less, the
+ /// slabs' shadows falling straight down), a broad even fill, the studio
+-/// sky's light and reflections, the exposure.
+-const SUN_AZ: f32 = -12.0;
++/// sky's light and reflections, the exposure. Round 5: the key a little
++/// further left (-24 degrees, was -12), so the left side's panels are lit
++/// evenly instead of grazed (the roof's shadow streaked their top floor).
++const SUN_AZ: f32 = -24.0;
+ const SUN_EL: f32 = 45.0;
+ const KEY: f32 = 4.0;
+ const FILL: f32 = 1.25;

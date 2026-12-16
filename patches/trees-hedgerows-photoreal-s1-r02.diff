@@ -1,0 +1,816 @@
+diff --git a/crates/evani-material-recipes/shaders/cut_leaf.wgsl b/crates/evani-material-recipes/shaders/cut_leaf.wgsl
+index 5d477c6f12153207779ba17f0b05b1a766b31769..0debae218a07074f4b5d85d03bd33ef7ccf3d372 100644
+--- a/crates/evani-material-recipes/shaders/cut_leaf.wgsl
++++ b/crates/evani-material-recipes/shaders/cut_leaf.wgsl
+@@ -5,7 +5,9 @@
+ // square's middle), each tip four to six long lobed oak leaves in a
+ // rosette round it or alternate along a short shoot, each leaf its own angle, length and lobing; about one tip in six
+ // is bare, so the spray has gaps. The card's whole uv cell picks the spray
+-// (cards a whole unit apart differ); the fractional uv draws it. Only the
++// (cards a whole unit apart differ); the fractional uv draws it. A card in uv
++// row 2 or past it draws the hedgerow's broad toothed leaves instead
++// (rc_cut_broad, Evani.commons column 148); rows 0 and 1 are unchanged. Only the
+ // foliage material's shader and the shadow pass carry this text, with
+ // cut.wgsl spliced to reach it (shader.rs `leaf_cut`: rc_cut_kind's kind 7,
+ // rc_cut_geo's call, rc_cut_cov's far fade at least g.top), so no other
+@@ -30,6 +32,11 @@ fn rc_cut_h(c: vec2<f32>, j: u32) -> f32 {
+ fn rc_cut_leaf(uv: vec2<f32>) -> RcCutG {
+     var g: RcCutG;
+     let c = floor(uv);
++    // A card in uv row 2 or past it: broad toothed leaves (rc_cut_broad).
++    // Rows 0 and 1 (every card before the hedgerow) draw the oak's sprays.
++    if (c.y > 1.5) {
++        return rc_cut_broad(uv, c);
++    }
+     let sq = floor((uv - c) * 2.0);
+     let id = vec2<f32>(c.x * 2.0 + sq.x, sq.y + 7.0);
+     // The tip: its square's middle, nudged; its rosette turned at random.
+@@ -82,3 +89,55 @@ fn rc_cut_leaf(uv: vec2<f32>) -> RcCutG {
+     g.m = min(g.m, max(abs(dot(q, vec2<f32>(-tw.y, tw.x))) * 0.5 - 0.004, max(-along, along - 0.6) * 0.5));
+     return g;
+ }
++
++// A hedge shrub's leaf spray (Evani.commons column 148, the hedgerow): a
++// card whose uv row c.y is 2 or more. Four shoot tips as the oak's (the
++// card's 2x2 grid), each a short shoot with five to seven broad leaves
++// alternate along it and one at its tip: ovate, widest a third of the way
++// up, a rounded base and a drawn-out point, the edge finely toothed (the
++// teeth pointing to the tip), as hazel, hornbeam and wild cherry in a field
++// hedge. Every leaf stays inside its square, so none is cut straight; about
++// one tip in twelve is bare. Same outputs as rc_cut_leaf.
++fn rc_cut_broad(uv: vec2<f32>, c: vec2<f32>) -> RcCutG {
++    var g: RcCutG;
++    let sq = floor((uv - c) * 2.0);
++    let id = vec2<f32>(c.x * 2.0 + sq.x, sq.y + 11.0 + c.y * 2.0);
++    let q = (uv - c) * 2.0 - sq - vec2<f32>(0.5) - (vec2<f32>(rc_cut_h(id, 20u), rc_cut_h(id, 21u)) - 0.5) * 0.06;
++    let rot = rc_cut_h(id, 22u) * 6.2832;
++    let tone = rc_cut_h(id, 24u);
++    g.m = 9.0;
++    g.mc = 0.3;
++    g.top = 0.05;
++    if (rc_cut_h(id, 25u) < 0.08) {
++        return g;
++    }
++    let nl = 5u + u32(rc_cut_h(id, 26u) * 2.99);
++    let sd = vec2<f32>(sin(rot), -cos(rot));
++    for (var j = 0u; j < nl; j++) {
++        let fj = f32(j);
++        let tip = j + 1u == nl;
++        let side = select(-1.0, 1.0, (j & 1u) == 0u);
++        let a = rot + select(side * (0.9 + 0.4 * rc_cut_h(id, j + 20u)), (rc_cut_h(id, j) - 0.5) * 0.4, tip);
++        let dir = vec2<f32>(sin(a), -cos(a));
++        let ln = select((0.23 + 0.07 * rc_cut_h(id, j + 5u)) * (1.0 - 0.04 * fj), 0.2 + 0.03 * rc_cut_h(id, j + 5u), tip);
++        // Its node along the shoot, from the shoot's foot to its tip.
++        let node = sd * (fj / f32(nl - 1u) * 0.42 - 0.2);
++        let p = q - node - dir * 0.015;
++        let y = dot(p, dir) / ln;
++        let x = dot(p, vec2<f32>(-dir.y, dir.x)) / ln;
++        let yc = clamp(y, 0.0, 1.0);
++        let env = 0.3 * pow(sin(3.1416 * pow(yc, 0.72)), 0.8);
++        let tooth = 1.0 - 0.1 * fract(y * 13.0 + select(0.0, 0.5, x < 0.0)) * smoothstep(0.1, 0.22, y) * (1.0 - smoothstep(0.86, 0.97, y));
++        let w = max(env * tooth, 1e-3);
++        let dl = max((abs(x) - w) * ln * 0.7, max(-y, y - 1.0) * ln) * 0.5;
++        if (dl < g.m) {
++            g.m = dl;
++            g.na = dir;
++            g.d = vec2<f32>(clamp(x / w, -1.0, 1.0), mix(tone, rc_cut_h(id, j + 15u), 0.6));
++        }
++    }
++    // The shoot itself, thin, from its foot to its last node.
++    let along = dot(q, sd);
++    g.m = min(g.m, max(abs(dot(q, vec2<f32>(-sd.y, sd.x))) * 0.5 - 0.003, max(-along - 0.26, along - 0.22) * 0.5));
++    return g;
++}
+diff --git a/crates/evani-procedural-lib/src/hedgerows.rs b/crates/evani-procedural-lib/src/hedgerows.rs
+index 220cf2047065b022b5a5ec92974d70e6c4860ca1..6e85ed59d5b385e2128db3c1ff46da1fc284352e 100644
+--- a/crates/evani-procedural-lib/src/hedgerows.rs
++++ b/crates/evani-procedural-lib/src/hedgerows.rs
+@@ -5,22 +5,26 @@
+ //! branching into side branches and twigs that fill an oval crown; the
+ //! crowns overlap into one leafy wall with a gently rolling top, the first
+ //! shrub taller and more open, and young upright shoots stand out of the
+-//! top with their leaves in pairs. Every leaf is its own ovate blade,
+-//! cupped along its midrib, its tip curled (after the shrubs block,
+-//! shrubs.rs), lighter and yellower on the crowns' sunny shell, darker
+-//! deep inside, where a dark hull keeps the hedge from showing through.
+-//! Along its foot: long grass in arching tussocks, cow parsley in white
+-//! flat-topped heads, low pinnate herbs, a few small yellow flowers, short
+-//! tufts, and pale stones and crumbs along the strip's uneven edge.
++//! top with their leaves in pairs. The crowns are rounded boxes reaching
++//! down to the foot, so the hedge is one leafy wall from about 20 cm up
++//! (the first shrub vase-shaped over its stems). Its skin is small leaves
++//! (some 8 cm): 3D sprays and blades outside, lighter and yellower on the
++//! sunny top, and under them leaf-spray cards (the foliage paint's cut-out
++//! in uv row 2: broad, pointed, finely toothed leaves, about twenty to a
++//! card) through the crowns' depth, darker inside, so the backdrop never
++//! shows through. Along its foot on a thin line of soil and leaf litter:
++//! long grass in arching tussocks, broad-leaved herbs (nettle, dock), cow
++//! parsley in lacy white heads, low pinnate herbs, a few small yellow
++//! flowers, short tufts, and pale stones and pebbles along the edge.
+ //! `undergrowth` 0 leaves the shrubs alone (a scatter in a landscape).
+ //!
+ //! The leaves are cards (drawn from both sides, one-sided in the mesh, so
+ //! a hedge holds twice the leaves for its triangles); each one's light
+ //! normal is its face bent towards its crown's outside, so the hedge
+ //! shades as a leafy mass and a leaf seen from behind reads as its darker
+-//! underside. Leaves are spread over the shoots to a fixed count (the
+-//! budget), thick on the shell and thin inside, so the hedge stays inside
+-//! Evani.commons' object budget at any length of its shoots.
++//! underside. Leaves and cards are spread over the crowns' outside (skin
++//! inside a neighbouring crown is skipped) to a fixed count (the budget),
++//! so the hedge stays inside Evani.commons' object budget at any length.
+ //!
+ //! Written fresh for Evani.Dev; inspired by three.js TubeGeometry (MIT),
+ //! threejs-trees' idea of stems that branch into leafy tips, and the
+@@ -33,7 +37,7 @@ use evani_procedural::{Output, Part, Values, noise, shapes as sh};
+ type V3 = [f32; 3];
+ 
+ /// The leaf colour's default (linear): a summer hedge's mid olive green.
+-pub const LEAF: V3 = [0.058, 0.085, 0.025];
++pub const LEAF: V3 = [0.066, 0.086, 0.04];
+ /// The stems' default (linear): grey-brown young bark.
+ pub const WOOD: V3 = [0.13, 0.112, 0.092];
+ /// The hedge's default length, height and thickness (m).
+@@ -42,9 +46,13 @@ pub const HEIGHT: f32 = 2.2;
+ pub const WIDTH: f32 = 1.3;
+ /// Leaves at the default size and High: along the shoots (four triangles
+ /// each) and in clusters over the crowns' shells (two each).
+-const LEAVES: f32 = 1_200.0;
++const LEAVES: f32 = 900.0;
+ /// Leaf sprays over the crowns' shells (five to seven leaves each).
+-const SPRAYS: f32 = 2_300.0;
++const SPRAYS: f32 = 1_850.0;
++/// Leaf-spray cards (two triangles, some twenty leaves each) just under the
++/// crowns' skin, and through their depth.
++const CARDS: f32 = 3_300.0;
++const INNER: f32 = 1_800.0;
+ /// Where the light comes from in the reference (high, in front and to the
+ /// right of the row's near end): the crowns' sunny side, for the tones.
+ const SUN: V3 = [0.42, 0.75, 0.5];
+@@ -315,7 +323,7 @@ impl Strip {
+         for t in m.indices.as_chunks::<3>().0 {
+             let c = t.iter().fold([0.0f32; 3], |a, &i| m.vertices.get(i as usize).map_or(a, |v| [a[0] + v[0] / 3.0, a[1] + v[1] / 3.0, a[2] + v[2] / 3.0]));
+             let drift = noise::fbm2(c[0] * 1.5 + 4.0, c[2] * 1.5 - 2.0, self.s ^ 0x77, 3, 2.0, 0.5);
+-            if self.q(c[0], c[2]) + 0.4 * drift < 0.6 { litter.push(*t) } else { soil.push(*t) }
++            if self.q(c[0], c[2]) + 0.4 * drift < 0.82 { litter.push(*t) } else { soil.push(*t) }
+         }
+         (compact(m, &litter), compact(m, &soil))
+     }
+@@ -340,18 +348,38 @@ fn compact(m: &Mesh, tris: &[[u32; 3]]) -> Mesh {
+     out
+ }
+ 
+-/// The ellipsoid a shrub's branches fill.
++/// The ellipsoid a shrub's branches fill; its leafy skin is a rounded box
++/// over it ([`Crown::boxq`]), drawn in towards its foot by `vase` (0: not
++/// at all, 1: to about half its width), as the near shrub's upright stems.
+ #[derive(Debug, Clone, Copy)]
+ struct Crown {
+     c: V3,
+     e: V3,
++    vase: f32,
+ }
+ 
++/// The skin's squareness (a p-norm): the crowns' sides stand up and their
++/// tops are broad, so neighbours meet in one wall.
++const BOXY: f32 = 3.0;
++
+ impl Crown {
+     fn local(&self, p: V3) -> V3 {
+         [(p[0] - self.c[0]) / self.e[0], (p[1] - self.c[1]) / self.e[1], (p[2] - self.c[2]) / self.e[2]]
+     }
+ 
++    /// How far along the row the skin reaches at local height `ly` (a share
++    /// of `e.x`): narrower towards the foot of a vase-shaped shrub.
++    fn waist(&self, ly: f32) -> f32 {
++        1.0 - self.vase * 0.45 * (1.0 - noise::smoothstep(-0.95, 0.45, ly))
++    }
++
++    /// 0 at the middle, 1 on the leafy skin (the rounded box).
++    fn boxq(&self, p: V3) -> f32 {
++        let q = self.local(p);
++        let x = q[0] / self.waist(q[1]).max(0.2);
++        (x.abs().powf(BOXY) + q[1].abs().powf(BOXY) + q[2].abs().powf(BOXY)).powf(1.0 / BOXY)
++    }
++
+     /// 0 at the middle, 1 on the shell.
+     fn q(&self, p: V3) -> f32 {
+         length(self.local(p))
+@@ -413,8 +441,9 @@ struct Build {
+     sites: Vec<Site>,
+     shell: Vec<Site>,
+     bushes: Vec<Bush>,
+-    /// The dark hull inside each crown.
+-    core: Mesh,
++    /// Leaf-spray cards over and through the crowns: dark, mid, light, young.
++    cards: [Layer; 4],
++    card_n: u32,
+     /// Herb leaflets and stalks: green, dark blue-green.
+     herbs: [Layer; 2],
+     /// Grass blades: green, olive, straw.
+@@ -441,11 +470,13 @@ impl Build {
+ /// A leaf's tone (0 dark .. 3 young) by where it hangs: lighter on the
+ /// crown's shell, its top and its sunny side, darker deep inside.
+ fn tone(cr: &Crown, p: V3, s: u32, i: u32) -> usize {
+-    let q = cr.q(p).min(1.2);
++    let q = cr.boxq(p).min(1.2);
+     let sun = dot(cr.out(p), normalize(SUN)).max(0.0);
+     let top = ((p[1] - cr.c[1]) / cr.e[1]).clamp(-1.0, 1.0) * 0.5 + 0.5;
+-    let x = 0.4 * q + 0.2 * sun + 0.22 * top + (sh::rnd(s, i, 77) - 0.5) * 0.55;
+-    if x > 0.88 {
++    // The crown's top third catches the light: its young leaves, bright
++    // yellow-green, over a deep green inside.
++    let x = 0.06 + 0.38 * q + 0.2 * sun + 0.12 * top + 0.22 * noise::smoothstep(0.55, 0.85, top) + (sh::rnd(s, i, 77) - 0.5) * 0.5;
++    if x > 0.9 {
+         3
+     } else if x > 0.63 {
+         2
+@@ -471,9 +502,9 @@ fn branch(b: &mut Build, bi: usize, from: V3, dir: V3, len: f32, r: f32, level:
+     let curve = if level == 0 { add(mul(outward, 0.1), [0.0, -0.04, 0.0]) } else { [0.0, 0.2, 0.0] };
+     let path = sh::path(from, dir, len, pts, curve, len * [0.05, 0.08, 0.06][lv], s);
+     // Twigs are drawn only now and then: most hide inside the leaves.
+-    let drawn = level < 2 || sh::rnd(s, 0, 90) < 0.2;
++    let drawn = level < 2 || sh::rnd(s, 0, 90) < 0.15;
+     if drawn {
+-        let sides = [5u32, 4, 3][lv];
++        let sides = [5u32, 3, 3][lv];
+         let tip = [0.3f32, 0.35, 0.5][lv];
+         let mut wood = sh::tube(&path, |t| r * (1.0 - (1.0 - tip) * t), sides);
+         if level == 0 {
+@@ -552,8 +583,9 @@ fn sprig(b: &mut Build, bi: usize, base: V3, dir: V3, len: f32, s: u32) {
+ /// A shrub `h` tall, `wide` along the row and `deep` across it, its root
+ /// at `at`, with `stems` woody stems, its leaves `leaf_len` long.
+ #[allow(clippy::too_many_arguments)]
+-fn shrub(b: &mut Build, at: V3, h: f32, wide: f32, deep: f32, stems: u32, leaf_len: f32, d: f32, s: u32) {
+-    let crown = Crown { c: add(at, [0.0, h * 0.53, 0.0]), e: [wide * 0.5, h * 0.47, deep * 0.5] };
++fn shrub(b: &mut Build, at: V3, h: f32, wide: f32, deep: f32, stems: u32, leaf_len: f32, vase: f32, d: f32, s: u32) {
++    // The crown reaches the ground: a hedge is leafy to its foot.
++    let crown = Crown { c: add(at, [0.0, h * 0.5, 0.0]), e: [wide * 0.5, h * 0.5, deep * 0.5], vase };
+     let bi = b.bushes.len();
+     let bush = Bush { crown, foot: at[1], h, leaf: leaf_len, d, s };
+     b.bushes.push(bush);
+@@ -570,64 +602,129 @@ fn shrub(b: &mut Build, at: V3, h: f32, wide: f32, deep: f32, stems: u32, leaf_l
+         let len = if room > 0.0 { (room * sh::range(s, i, 3, 0.8, 0.95)).clamp(h * 0.45, h * 1.05) } else { h * 0.75 };
+         branch(b, bi, from, dir, len, h * 0.0105 * sh::range(s, i, 4, 0.8, 1.2), 0, i + 1);
+     }
+-    // Young shoots standing out of the top.
+-    let ns = 4 + (sh::rnd(s, 0, 30) * 4.0) as u32;
++    // Young shoots standing out of the top line, ragged against the sky.
++    let ns = 7 + (sh::rnd(s, 0, 30) * 4.0) as u32;
+     for k in 0..ns {
+-        let x = sh::range(s, k, 31, -0.75, 0.75);
+-        let z = sh::range(s, k, 32, -0.5, 0.5);
+-        let y = (1.0 - x * x - z * z).max(0.0).sqrt() * 0.85;
+-        let base = add(crown.c, mul3([x, y, z], crown.e));
+-        let dir = normalize(add(UP, mul(jitter(s, k, 33), 0.3)));
+-        sprig(b, bi, base, dir, sh::range(s, k, 36, 0.25, 0.5) * (h / HEIGHT), s.wrapping_add(k * 211 + 9));
+-    }
+-    // A dark hull inside the crown: the hedge's shadowed depth, so it never
+-    // shows through between the leaves.
+-    let mut core = sh::icosphere(2);
+-    let lo = at[1] + h * 0.34;
+-    for v in &mut core.vertices {
+-        let dv = [v[0], v[1], v[2]];
+-        let k = 1.0 + 0.22 * noise::fbm2(dv[0] * 2.3 + dv[1] * 1.7 + 3.0, dv[2] * 2.3 - dv[1] + 5.0, s ^ 0x0c, 3, 2.0, 0.5);
+-        let p = add(add(crown.c, [0.0, h * 0.04, 0.0]), mul3(mul(dv, k), mul3(crown.e, [0.52, 0.5, 0.48])));
+-        *v = [p[0], p[1].max(lo), p[2], dv[0], dv[1], dv[2]];
++        let x = sh::range(s, k, 31, -0.8, 0.8);
++        let z = sh::range(s, k, 32, -0.6, 0.6);
++        let y = (1.0 - x.abs().powf(BOXY) - z.abs().powf(BOXY)).max(0.0).powf(1.0 / BOXY) * 0.9;
++        let base = add(crown.c, mul3([x * crown.waist(y), y, z], crown.e));
++        let dir = normalize(add(UP, mul(jitter(s, k, 33), 0.35)));
++        sprig(b, bi, base, dir, sh::range(s, k, 36, 0.2, 0.45) * (h / HEIGHT), s.wrapping_add(k * 211 + 9));
+     }
+-    smooth_normals(&mut core);
+-    // Its light normals laid level: inside a hedge the light comes in
+-    // sideways through the leaves, so it never shows a lit top.
+-    for v in &mut core.vertices {
+-        let n = normalize([v[3], v[4] * 0.2 - 0.25, v[5]]);
+-        v[3] = n[0];
+-        v[4] = n[1];
+-        v[5] = n[2];
+-    }
+-    merge(&mut b.core, &core);
+-    // Leaf sprays over the crown's shell, so the hedge is a closed leafy
+-    // wall: a lumpy shell (bulges some 40 cm across), squarer than an
+-    // ellipsoid across the row (a hedge's sides stand up), each site a
+-    // shoot's tip just inside it.
+-    let n = (1500.0 * (wide * h / (1.6 * 1.6 * HEIGHT)).max(0.2)) as u32;
++    // Leaf sprays over the crown's skin, so the hedge is a closed leafy
++    // wall: a lumpy rounded box (bulges some 40 cm across; upright sides, a
++    // broad top) reaching down to the hedge's foot, a share of the sprays on
++    // its top standing out (the ragged top line), each site a shoot's tip.
++    // Sites that fall inside a neighbouring crown are dropped later
++    // ([`grow_sprays`]), so every spray is on the hedge's outside.
++    let n = (2400.0 * (wide * h / (1.6 * 1.6 * HEIGHT)).max(0.2)) as u32;
+     for k in 0..n {
+         // A sunflower spiral over the sphere, jittered.
+         let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
+         let r = (1.0 - y * y).max(0.0).sqrt();
+         let a = k as f32 * 2.399_963 + sh::rnd(s, k, 70) * 0.5;
+         let u0 = normalize(add([r * a.cos(), y, r * a.sin()], mul(jitter(s, k, 71), 0.08)));
+-        // Pushed out towards a rounded box (p-norm 2.6), so neighbouring
+-        // crowns meet in a level top and upright sides.
+-        let pn = (u0[0].abs().powf(2.6) + u0[1].abs().powf(2.6) + u0[2].abs().powf(2.6)).powf(1.0 / 2.6).max(1e-3);
++        let pn = (u0[0].abs().powf(BOXY) + u0[1].abs().powf(BOXY) + u0[2].abs().powf(BOXY)).powf(1.0 / BOXY).max(1e-3);
+         let u = mul(u0, 1.0 / pn);
++        let u = [u[0] * crown.waist(u[1]), u[1], u[2]];
+         let lump = noise::fbm2(u0[0] * 2.6 + u0[1] * 1.3 + 7.0, u0[2] * 2.6 - u0[1] * 1.1 + 2.0, s ^ 0x6b, 3, 2.0, 0.5);
+-        let depth = sh::range(s, k, 74, 0.84, 1.0) + 0.14 * lump;
++        let proud = if u0[1] > 0.3 && sh::rnd(s, k, 79) < 0.32 {
++            sh::range(s, k, 80, 0.06, 0.22)
++        } else if sh::rnd(s, k, 81) < 0.14 {
++            sh::range(s, k, 82, 0.04, 0.14)
++        } else {
++            0.0
++        };
++        let depth = sh::range(s, k, 74, 0.86, 1.0) + 0.2 * lump + proud;
+         let p = add(crown.c, mul3(mul(u, depth), crown.e));
+-        if p[1] < at[1] + h * 0.12 {
++        if p[1] < at[1] + h * 0.07 {
+             continue;
+         }
+         let out = crown.out(p);
+         let tg = normalize(add(add(mul(out, 0.6), mul(UP, 0.45)), mul(jitter(s, k, 75), 0.4)));
+-        let w = low(&bush, p) * if u0[1] < -0.45 { 0.4 } else { 1.0 };
++        let w = low(&bush, p) * if u0[1] < -0.6 { 0.3 } else { 1.0 };
+         b.shell.push(Site { p, tg, w, size: 1.0, az: sh::rnd(s, k, 78) * sh::TAU, fwd: 0.45, bush: bi });
+     }
+ }
+ 
++/// The skin sites on the hedge's outside: a site well inside a neighbouring
++/// crown's skin would be hidden by that crown's own leaves, so its share
++/// goes to the sites that show (where the crowns meet, the wall closes).
++fn outside(b: &Build, sites: Vec<Site>) -> Vec<Site> {
++    let crowns: Vec<Crown> = b.bushes.iter().map(|x| x.crown).collect();
++    sites.into_iter().filter(|st| crowns.iter().enumerate().all(|(i, c)| i == st.bush || c.boxq(st.p) > 0.9)).collect()
++}
++
++/// One leaf-spray card at `at` facing `nf` (the foliage paint's cut-out:
++/// four short shoots of broad toothed leaves, uv row 2), `sz` across, its
++/// light normal `ln` bent out at its corners so it shades as a small mound.
++#[allow(clippy::too_many_arguments)]
++fn card(l: &mut Layer, at: V3, nf: V3, sz: f32, ln: V3, cell: f32, s: u32, k: u32) {
++    let g = add(mul(UP, 0.6), mul(jitter(s, k, 30), 0.8));
++    let mut vup = sub(g, mul(nf, dot(g, nf)));
++    if length(vup) < 1e-3 {
++        vup = perp(nf);
++    }
++    let vup = normalize(vup);
++    let right = cross(vup, nf);
++    let half = mul(right, sz * 0.5);
++    let top = mul(vup, sz);
++    let base = sub(at, mul(vup, sz * 0.5));
++    let corners = [sub(base, half), add(base, half), add(add(base, half), top), add(sub(base, half), top)];
++    let uvs = [[cell, 3.0], [cell + 1.0, 3.0], [cell + 1.0, 2.0], [cell, 2.0]];
++    let b0 = l.m.vertices.len() as u32;
++    for (p, uv) in corners.iter().zip(uvs) {
++        let cn = normalize(add(ln, mul(normalize(sub(*p, at)), 0.45)));
++        l.vert(*p, cn, uv);
++    }
++    l.tri(b0, b0 + 1, b0 + 2, nf);
++    l.tri(b0, b0 + 2, b0 + 3, nf);
++}
++
++/// The hedge's leafy mass: `total` spray cards over the skin sites (just
++/// under the 3D sprays, facing out of the crown, each its own way) and
++/// `inner` more through each crown's depth, darker, so the hedge is leaves
++/// all the way in and the backdrop never shows through it. Each card is a
++/// spray of some twenty leaves about as long as the shrub's own.
++fn grow_cards(b: &mut Build, sites: &[Site], total: f32, inner: f32) {
++    let sum: f32 = sites.iter().map(|x| x.w).sum();
++    if sum <= 0.0 {
++        return;
++    }
++    for (layer, amount) in [(0u32, total), (1, inner)] {
++        let k = amount / sum;
++        for (i, st) in sites.iter().enumerate() {
++            let Some(&bush) = b.bushes.get(st.bush) else { continue };
++            let s = bush.s ^ (0x6c + layer);
++            let i = i as u32;
++            let want = st.w * k;
++            let n = want.floor() as u32 + u32::from(sh::rnd(s, i, 1) < want.fract());
++            let cr = bush.crown;
++            for m in 0..n {
++                let kk = i.wrapping_mul(7).wrapping_add(m);
++                // Skin cards just under the skin; inner ones part way to
++                // the crown's middle (never below its foot).
++                let sink = if layer == 0 { sh::range(s, kk, 2, 0.0, 0.16) } else { sh::range(s, kk, 2, 0.25, 0.55) };
++                let mut at = add(cr.c, mul(sub(st.p, cr.c), 1.0 - sink));
++                at = add(at, mul(jitter(s, kk, 3), bush.leaf * 0.9));
++                at[1] = at[1].max(bush.foot + bush.h * 0.08);
++                let out = cr.out(at);
++                let nf = normalize(add(mul(out, 0.6), mul(jitter(s, kk, 6), 0.75)));
++                let sz = bush.leaf * 5.4 * sh::range(s, kk, 9, 0.8, 1.15);
++                // Light normal: the crown's outside; deep cards turn theirs
++                // down, so the hedge is lit on its outside and dark inside.
++                let deep = if layer == 0 { 0.0 } else { 0.65 };
++                let ln = normalize(add(mul(add(mul(out, 0.8), mul(nf, 0.2)), 1.0 - deep), mul(UP, -deep)));
++                b.card_n = b.card_n.wrapping_add(1);
++                let cell = (b.card_n % 211) as f32;
++                let tn = if layer == 1 { usize::from(sh::rnd(s, kk, 12) < 0.25) } else { tone(&cr, at, s, kk) };
++                card(&mut b.cards[tn], at, nf, sz, ln, cell, s, kk);
++            }
++        }
++    }
++}
++
+ /// Spread `total` leaf sprays over the shell sites, each site taking its
+ /// share by weight: each a shoot out of the crown with five to seven leaves
+ /// alternate along it and one at its tip, laid flat to face out and up, so
+@@ -683,10 +780,10 @@ fn grow_sprays(b: &mut Build, sites: Vec<Site>, total: f32) {
+     }
+ }
+ 
+-/// How much leaf a shrub carries at `p`: none at its foot, full from about
+-/// a third of its height up.
++/// How much leaf a shrub carries at `p`: none right at its foot, full from
++/// about a quarter of a metre up (a field hedge is leafy to the ground).
+ fn low(bush: &Bush, p: V3) -> f32 {
+-    noise::smoothstep(0.08, 0.22, (p[1] - bush.foot) / bush.h.max(0.1))
++    noise::smoothstep(0.03, 0.11, (p[1] - bush.foot) / bush.h.max(0.1))
+ }
+ 
+ /// Spread the hedge's leaves over its sites: `total` in all, each site
+@@ -840,43 +937,95 @@ fn herb(b: &mut Build, g: &Strip, p: [f32; 2], size: f32, n: u32, s: u32) {
+     }
+ }
+ 
++/// A small kite (two triangles) from `base` along `d`, its face towards `f`:
++/// a floret of a flower head, too small for a leaf's outline to show.
++fn kite(l: &mut Layer, base: V3, d: V3, f: V3, len: f32, w: f32, cell: f32) {
++    let d = normalize(d);
++    let mut f = sub(f, mul(d, dot(f, d)));
++    if length(f) < 1e-4 {
++        f = perp(d);
++    }
++    let f = normalize(f);
++    let side = normalize(cross(d, f));
++    let n = normalize(add(f, mul(UP, 0.6)));
++    let b0 = l.m.vertices.len() as u32;
++    l.vert(base, n, [0.5, 1.0 + cell]);
++    l.vert(add(add(base, mul(d, len * 0.45)), mul(side, -w * 0.5)), n, [0.0, 0.55 + cell]);
++    l.vert(add(add(base, mul(d, len * 0.45)), mul(side, w * 0.5)), n, [1.0, 0.55 + cell]);
++    l.vert(add(base, mul(d, len)), n, [0.5, cell]);
++    l.tri(b0, b0 + 2, b0 + 1, f);
++    l.tri(b0 + 1, b0 + 2, b0 + 3, f);
++}
++
+ /// Cow parsley at `p`: a stalk `h` tall, a few leaves at its foot, and a
+-/// flat-topped white head of tiny flowers on rays from its top.
++/// lacy, gently domed white head (`wide` across, 6 to 10 cm) of umbellets on
++/// rays from its top, each umbellet a small dome of tiny florets.
+ fn umbel(b: &mut Build, g: &Strip, p: [f32; 2], h: f32, s: u32) {
+     let base = g.at(p[0], p[1]);
+     let a = sh::rnd(s, 0, 1) * sh::TAU;
+-    let lean = [a.cos() * 0.1, 0.0, a.sin() * 0.1];
++    let lean = [a.cos() * 0.12, 0.0, a.sin() * 0.12];
+     let path: Vec<V3> = (0..=4).map(|k| { let t = k as f32 / 4.0; add(base, add(mul(UP, t * h), mul(lean, t * t * h))) }).collect();
+     let cell = b.cell();
+-    ribbon(&mut b.herbs[0], &path, &|t| 0.0055 * (1.0 - 0.4 * t), [a.sin(), 0.0, -a.cos()], cell);
+-    herb(b, g, p, h * 0.3, 1 + (sh::rnd(s, 0, 2) * 2.0) as u32, s ^ 0x77);
++    ribbon(&mut b.herbs[0], &path, &|t| 0.005 * (1.0 - 0.4 * t), [a.sin(), 0.0, -a.cos()], cell);
++    herb(b, g, p, h * 0.32, 2 + (sh::rnd(s, 0, 2) * 2.0) as u32, s ^ 0x77);
+     let top = path.last().copied().unwrap_or(base);
+-    let rays = 9 + (sh::rnd(s, 0, 3) * 5.0) as u32;
+-    let wide = sh::range(s, 0, 4, 0.06, 0.09);
++    let rays = 10 + (sh::rnd(s, 0, 3) * 5.0) as u32;
++    let wide = sh::range(s, 0, 4, 0.03, 0.05);
+     for k in 0..rays {
+         let az = k as f32 / rays as f32 * sh::TAU + sh::rnd(s, k, 5) * 0.4;
+         let out = [az.cos(), 0.0, az.sin()];
+-        let r = wide * sh::range(s, k, 6, 0.75, 1.0);
+-        let end = add(top, [out[0] * r, r * sh::range(s, k, 7, 0.3, 0.55), out[2] * r]);
+-        let mid = add(top, [out[0] * r * 0.45, r * 0.4, out[2] * r * 0.45]);
++        let r = wide * sh::range(s, k, 6, 0.7, 1.0);
++        let end = add(top, [out[0] * r, r * sh::range(s, k, 7, 0.35, 0.6), out[2] * r]);
++        let mid = add(top, [out[0] * r * 0.45, r * 0.42, out[2] * r * 0.45]);
+         let cell = b.cell();
+-        ribbon(&mut b.herbs[0], &[top, mid, end], &|_| 0.0018, cross(out, UP), cell);
+-        // The ray's umbellet: a small dome of tiny white flowers, each
+-        // turned out and up, so the head reads white from the side as well
+-        // as from above.
+-        for j in 0..5u32 {
+-            let fa = j as f32 / 5.0 * sh::TAU + sh::rnd(s, k * 8 + j, 8);
++        ribbon(&mut b.herbs[0], &[top, mid, end], &|_| 0.0015, cross(out, UP), cell);
++        // The umbellet: a dome of tiny florets, each turned out and up, so
++        // the head reads as white lace from the side as well as from above.
++        let nf = 7u32;
++        for j in 0..nf {
++            let fa = j as f32 / nf as f32 * sh::TAU + sh::rnd(s, k * 8 + j, 8);
+             let fo = [fa.cos(), 0.0, fa.sin()];
+-            let d = normalize(add(mul(fo, 0.8), [0.0, 0.5, 0.0]));
+-            let f = normalize(add(mul(fo, 0.65), [0.0, 0.75, 0.0]));
++            let d = normalize(add(mul(fo, 0.75), [0.0, 0.6, 0.0]));
++            let f = normalize(add(mul(fo, 0.55), [0.0, 0.85, 0.0]));
++            let ln = 0.012 * sh::range(s, k * 8 + j, 9, 0.8, 1.25);
+             let cell = b.cell();
+-            let ln = 0.023 * sh::range(s, k * 8 + j, 9, 0.8, 1.2);
+-            let bl = Blade { len: ln, w: ln * 0.95, fold: 0.1, curl: 0.05, out: f, bend: 0.4, cell, both: false };
+-            leaf(&mut b.white, add(end, [0.0, 0.002, 0.0]), d, f, bl);
++            kite(&mut b.white, add(end, [0.0, 0.002, 0.0]), d, f, ln, ln * 0.95, cell);
+         }
+     }
+ }
+ 
++/// A broad-leaved herb at `p` (nettle, dock and the like at the hedge's
++/// foot): a stalk `h` tall with pairs of broad, drooping, pointed leaves,
++/// each pair turned a quarter from the last, larger towards the ground.
++fn nettle(b: &mut Build, g: &Strip, p: [f32; 2], h: f32, s: u32) {
++    let base = g.at(p[0], p[1]);
++    let a = sh::rnd(s, 0, 1) * sh::TAU;
++    let lean = [a.cos() * 0.18, 0.0, a.sin() * 0.18];
++    let path: Vec<V3> = (0..=3).map(|k| { let t = k as f32 / 3.0; add(base, add(mul(UP, t * h), mul(lean, t * t * h))) }).collect();
++    let t = if sh::rnd(s, 0, 2) < 0.5 { 1 } else { 0 };
++    let cell = b.cell();
++    ribbon(&mut b.herbs[t], &path, &|_| 0.004, [a.sin(), 0.0, -a.cos()], cell);
++    let pairs = 3 + (sh::rnd(s, 0, 3) * 1.99) as u32;
++    for k in 0..pairs {
++        let u = 0.2 + 0.75 * k as f32 / pairs as f32;
++        let (q, tg) = along(&path, u);
++        let turn = a + k as f32 * sh::PI * 0.5 + sh::rnd(s, k, 4) * 0.4;
++        let size = sh::range(s, k, 5, 0.075, 0.11) * (1.15 - 0.5 * u);
++        for sg in [1.0f32, -1.0] {
++            let radial = [turn.cos() * sg, 0.0, turn.sin() * sg];
++            let d = normalize(add(add(mul(radial, 0.9), mul(tg, 0.25)), [0.0, -0.15, 0.0]));
++            let f = normalize(add(mul(UP, 0.85), mul(radial, 0.25)));
++            let cell = b.cell();
++            let bl = Blade { len: size, w: size * 0.62, fold: 0.2, curl: 0.22, out: UP, bend: 0.35, cell, both: false };
++            leaf(&mut b.herbs[t], add(q, mul(radial, 0.004)), d, f, bl);
++        }
++    }
++    let (q, tg) = along(&path, 1.0);
++    let cell = b.cell();
++    let bl = Blade { len: 0.05, w: 0.028, fold: 0.25, curl: 0.1, out: UP, bend: 0.35, cell, both: false };
++    leaf(&mut b.herbs[t], q, tg, normalize(add(UP, mul(jitter(s, 9, 6), 0.3))), bl);
++}
++
+ /// A buttercup at `p` on a stalk `h` tall: five yellow cupped petals.
+ fn buttercup(b: &mut Build, g: &Strip, p: [f32; 2], h: f32, s: u32) {
+     let base = g.at(p[0], p[1]);
+@@ -919,47 +1068,61 @@ pub fn make(v: &Values, s: u32) -> Output {
+     let w = v.f("width").max(0.3);
+     let under = v.f("undergrowth").clamp(0.0, 1.0);
+     let mut b = Build::default();
+-    let g = Strip { rx: l * 0.5 + 0.2, rz: w * 0.5 + 0.04, h: if under > 0.0 { 0.07 } else { 0.0 }, s };
+-    let leaf_len = 0.125 * (h / HEIGHT).sqrt();
++    // A thin line of soil, barely above the floor and mostly hidden.
++    let g = Strip { rx: l * 0.5 + 0.2, rz: w * 0.5 + 0.04, h: if under > 0.0 { 0.025 } else { 0.0 }, s };
++    // Small leaves (hazel and hawthorn hedges: some 5 to 9 cm).
++    let leaf_len = 0.085 * (h / HEIGHT).sqrt();
+     // The shrubs along the row, about 1.6 m apart, the first (at -x, the
+-    // reference's near end) taller and broader; their crowns overlap.
++    // reference's near end) taller, upright and vase-shaped: narrow over its
++    // stems, broad at its top; their crowns overlap into one wall.
+     let n = (l / 1.6).round().max(1.0) as u32;
+     let gap = l / n as f32;
+     for i in 0..n {
+         let si = s.wrapping_add(i.wrapping_mul(104_729));
+-        let x = -l * 0.5 + (i as f32 + 0.5) * gap + sh::range(si, 0, 1, -0.15, 0.15) * gap;
+-        let z = sh::range(si, 0, 2, -0.08, 0.08) * w;
++        let x = -l * 0.5 + (i as f32 + 0.5) * gap + sh::range(si, 0, 1, -0.12, 0.12) * gap;
++        let z = sh::range(si, 0, 2, -0.06, 0.06) * w;
+         let first = i == 0 && n > 2;
+-        let hi = h * if first { 1.12 } else { sh::range(si, 0, 3, 0.88, 1.0) };
+-        let wide = gap * if first { 1.8 } else { sh::range(si, 0, 4, 1.55, 1.75) };
++        let hi = h * if first { 1.1 } else { sh::range(si, 0, 3, 0.9, 1.0) };
++        let wide = gap * if first { 1.7 } else { sh::range(si, 0, 4, 1.65, 1.85) };
+         let stems = if first { 7 } else { 5 + (sh::rnd(si, 0, 5) * 3.0) as u32 };
+-        shrub(&mut b, g.at(x, z), hi, wide, w * sh::range(si, 0, 6, 0.95, 1.1), stems, leaf_len * if first { 1.2 } else { 1.0 }, d, si);
++        let vase = if first { 1.0 } else { 0.0 };
++        shrub(&mut b, g.at(x, z), hi, wide, w * sh::range(si, 0, 6, 0.95, 1.08), stems, leaf_len * if first { 1.12 } else { 1.0 }, vase, d, si);
+     }
+     let scale = d * (l * h / (LENGTH * HEIGHT)).max(0.05);
+     let sites = std::mem::take(&mut b.sites);
+     grow_leaves(&mut b, sites, LEAVES * scale);
+     let shell = std::mem::take(&mut b.shell);
++    let shell = outside(&b, shell);
++    grow_cards(&mut b, &shell, CARDS * scale, INNER * scale);
+     grow_sprays(&mut b, shell, SPRAYS * scale);
+     if under > 0.0 {
+         (b.litter, b.soil) = g.cover(&g.mesh(d));
+         let thin = |x: f32| (x * under * d).round().max(0.0) as u32;
+         let per = l / LENGTH;
+         // Tussocks round the stems' feet and along both sides.
+-        let nt = 40.0 * per;
++        let nt = 52.0 * per;
+         for i in 0..thin(nt) {
+             let x = (-0.5 + (i as f32 + sh::rnd(s, i, 100)) / nt.max(1.0)) * l;
+-            let z = if sh::rnd(s, i, 105) < 0.75 { sh::range(s, i, 101, 0.1, 0.5) } else { sh::range(s, i, 101, -0.45, -0.1) } * w;
+-            let hh = sh::range(s, i, 102, 0.3, 0.75) * (h / HEIGHT).sqrt();
+-            tussock(&mut b, &g, [x, z], hh, (sh::range(s, i, 103, 24.0, 40.0) * d).round() as u32, (sh::rnd(s, i, 104) * 1.6 * under) as u32, 0.12, s.wrapping_add(1000 + i * 97));
++            let z = if sh::rnd(s, i, 105) < 0.75 { sh::range(s, i, 101, 0.12, 0.52) } else { sh::range(s, i, 101, -0.48, -0.12) } * w;
++            let hh = sh::range(s, i, 102, 0.35, 0.85) * (h / HEIGHT).sqrt();
++            tussock(&mut b, &g, [x, z], hh, (sh::range(s, i, 103, 22.0, 34.0) * d).round() as u32, (sh::rnd(s, i, 104) * 1.6 * under) as u32, 0.12, s.wrapping_add(1000 + i * 97));
++        }
++        // Broad-leaved herbs (nettle, dock) along the foot, hiding the soil.
++        let nn = 40.0 * per;
++        for i in 0..thin(nn) {
++            let x = (-0.5 + (i as f32 + sh::range(s, i, 170, 0.1, 0.9)) / nn.max(1.0)) * l;
++            let z = if sh::rnd(s, i, 171) < 0.75 { sh::range(s, i, 172, 0.18, 0.5) } else { sh::range(s, i, 172, -0.48, -0.18) } * w;
++            nettle(&mut b, &g, [x, z], sh::range(s, i, 173, 0.24, 0.52), s.wrapping_add(8000 + i * 43));
+         }
+         // Cow parsley along the front, a few at the back.
+-        for i in 0..thin(14.0 * per) {
+-            let x = (-0.5 + (i as f32 + sh::range(s, i, 110, 0.1, 0.9)) / (14.0 * per).max(1.0)) * l;
+-            let z = if sh::rnd(s, i, 111) < 0.8 { sh::range(s, i, 112, 0.32, 0.54) } else { sh::range(s, i, 112, -0.5, -0.2) } * w;
+-            umbel(&mut b, &g, [x, z], sh::range(s, i, 113, 0.42, 0.85), s.wrapping_add(1500 + i * 71));
++        let nu = 24.0 * per;
++        for i in 0..thin(nu) {
++            let x = (-0.5 + (i as f32 + sh::range(s, i, 110, 0.1, 0.9)) / nu.max(1.0)) * l;
++            let z = if sh::rnd(s, i, 111) < 0.8 { sh::range(s, i, 112, 0.3, 0.56) } else { sh::range(s, i, 112, -0.5, -0.2) } * w;
++            umbel(&mut b, &g, [x, z], sh::range(s, i, 113, 0.35, 0.8), s.wrapping_add(1500 + i * 71));
+         }
+         // Low herbs over the bank.
+-        for i in 0..thin(22.0 * per) {
++        for i in 0..thin(18.0 * per) {
+             let x = sh::range(s, i, 120, -0.5, 0.5) * l;
+             let z = sh::range(s, i, 121, -0.3, 0.52) * w;
+             herb(&mut b, &g, [x, z], sh::range(s, i, 122, 0.18, 0.36), 3 + (sh::rnd(s, i, 123) * 3.0) as u32, s.wrapping_add(2000 + i * 61));
+@@ -979,21 +1142,21 @@ pub fn make(v: &Values, s: u32) -> Output {
+             }
+             tussock(&mut b, &g, [x, z], sh::range(s, i, 143, 0.08, 0.22), (8.0 * d).round().max(3.0) as u32, 0, 0.1, s.wrapping_add(5000 + i * 31));
+         }
+-        // Pale stones and crumbs along the front edge, a few on the bank.
++        // Pale stones and pebbles along the front edge, a few on the bank.
+         let mut rocks = Mesh::default();
+         for i in 0..thin(2.0 * per) {
+             let x = sh::range(s, i, 150, -0.45, 0.45) * l;
+             let z = g.half(x, 1.0) * sh::range(s, i, 151, 0.55, 0.85);
+-            let sz = sh::range(s, i, 152, 0.09, 0.16);
++            let sz = sh::range(s, i, 152, 0.07, 0.12);
+             stone(&mut rocks, &g, [x, z], [sz, sz * 0.6, sz * 0.85], false, s.wrapping_add(6000 + i * 7));
+         }
+         b.rocks = rocks;
+         let mut cm = Mesh::default();
+-        for i in 0..thin(14.0 * per) {
++        for i in 0..thin(26.0 * per) {
+             let x = sh::range(s, i, 160, -0.5, 0.5) * l;
+             let side = if i % 4 == 0 { -1.0 } else { 1.0 };
+-            let z = side * g.half(x, side) * sh::range(s, i, 161, 0.7, 1.0);
+-            let sz = sh::range(s, i, 162, 0.02, 0.06);
++            let z = side * g.half(x, side) * sh::range(s, i, 161, 0.72, 1.02);
++            let sz = sh::range(s, i, 162, 0.015, 0.045);
+             stone(&mut cm, &g, [x, z], [sz, sz * 0.6, sz * 0.85], true, s.wrapping_add(7000 + i * 3));
+         }
+         b.crumbs = cm;
+@@ -1003,16 +1166,18 @@ pub fn make(v: &Values, s: u32) -> Output {
+ 
+ /// The leaf paint: the catalogue's oak leaf as single blades (variant 0, no
+ /// cut), back-lit, veined, in colour `c` with a lighter, yellower
+-/// back-light; `veins`, `gloss` and `dry` (the tip's brown) by part.
++/// back-light; `veins`, `gloss` and `dry` (the tip's brown) by part. The
++/// veins are a soft, slightly lighter midrib and faint side veins, the gloss
++/// low enough that no leaf flashes white.
+ fn foliage(c: V3, veins: f32, gloss: f32, dry: f32, s: u32) -> Surface {
+     sp::LEAF_OAK
+         .set_colour(0, c)
+-        .set_colour(1, mul3(c, [1.3, 1.22, 0.85]))
+-        .set_colour(2, mul3(c, [1.7, 1.6, 0.7]))
++        .set_colour(1, mul3(c, [1.25, 1.2, 0.95]))
++        .set_colour(2, mul3(c, [1.8, 1.7, 0.9]))
+         .variant(0)
+         .extras(0b0011)
+         .number(0, 0.7)
+-        .number(1, 0.72)
++        .number(1, 0.6)
+         .number(2, veins)
+         .number(3, gloss)
+         .number(4, dry)
+@@ -1024,9 +1189,18 @@ fn foliage(c: V3, veins: f32, gloss: f32, dry: f32, s: u32) -> Surface {
+         .scale(1.0)
+ }
+ 
++/// A ground paint with no sheen: fully rough, no condition layers.
++fn matte(sf: Surface) -> Surface {
++    let mut m = sf.number(0, 1.0);
++    m.block[2] = 0;
++    m.block[3] = 0;
++    m.roughness = 1.0;
++    m
++}
++
+ fn parts(b: Build, v: &Values, s: u32) -> Output {
+     let c = v.color("color");
+-    let leaf_tones = [mul3(c, [0.42, 0.48, 0.62]), c, mul3(c, [1.22, 1.2, 1.0]), mul3(c, [1.6, 1.52, 0.95])];
++    let leaf_tones = [mul3(c, [0.5, 0.54, 0.62]), c, mul3(c, [1.3, 1.22, 1.05]), mul3(c, [1.85, 1.72, 1.1])];
+     let mut out: Vec<Part> = Vec::new();
+     let mut push = |m: Mesh, uv: Option<Vec<[f32; 2]>>, sf: Surface| {
+         if m.indices.is_empty() {
+@@ -1038,26 +1212,49 @@ fn parts(b: Build, v: &Values, s: u32) -> Output {
+         });
+     };
+     // Bare dark soil along the bank's edges (the dark loam column's soil),
+-    // leaf litter under the hedge.
+-    push(b.soil, None, sp::GROUND_SOIL_LOAM.set_colour(0, [0.045, 0.034, 0.022]).set_colour(1, [0.065, 0.056, 0.045]).set_colour(2, [0.08, 0.062, 0.04]).seed(s ^ 0x51).scale(0.6));
+-    push(b.litter, None, sp::GROUND_SOIL_FOREST_FLOOR.tint([0.038, 0.03, 0.022]).seed(s ^ 0x56).scale(0.3));
++    // leaf litter under the hedge; both matte.
++    push(b.soil, None, matte(sp::GROUND_SOIL_LOAM.set_colour(0, [0.045, 0.034, 0.022]).set_colour(1, [0.065, 0.056, 0.045]).set_colour(2, [0.08, 0.062, 0.04]).seed(s ^ 0x51).scale(0.6)));
++    // The litter: the foliage paint's fallen leaves (variant 6, some 4 cm
++    // across) in browns over dark soil, matte.
++    push(
++        b.litter,
++        None,
++        sp::LEAF_OAK
++            .variant(6)
++            .extras(0)
++            .set_colour(0, [0.075, 0.052, 0.03])
++            .set_colour(1, [0.11, 0.08, 0.045])
++            .set_colour(2, [0.04, 0.03, 0.02])
++            .number(0, 0.8)
++            .number(1, 0.45)
++            .number(3, 0.0)
++            .number(5, 0.12)
++            .number(6, 0.0)
++            .number(7, 0.0)
++            .seed(s ^ 0x56)
++            .scale(1.0),
++    );
+     push(b.rocks, None, sp::ROCK_MOSSY_BOULDER.tint([0.24, 0.22, 0.19]).seed(s ^ 0x52).scale(0.25));
+     push(b.crumbs, None, sp::ROCK_GRANITE_GREY.tint([0.34, 0.31, 0.26]).seed(s ^ 0x53).scale(0.15));
+     push(b.wood, None, sp::GROUND_SOIL_FOREST_FLOOR.tint(v.color("wood")).seed(s ^ 0x54).scale(0.25));
+-    // The crowns' shadowed depth: a dark, finely mottled green.
+-    push(b.core, None, sp::GROUND_MOSS_CARPET.set_colour(0, mul3(c, [0.3, 0.33, 0.4])).set_colour(1, mul3(c, [0.45, 0.48, 0.5])).set_colour(2, [0.012, 0.01, 0.007]).seed(s ^ 0x57).scale(0.08));
++    // The leafy mass: spray cards of broad toothed leaves (the foliage
++    // paint's cut-out, extras bit 3, uv row 2), back-lit, no painted veins
++    // (each leaf is a few pixels across), by tone as the 3D leaves.
++    for (i, (l, tc)) in b.cards.into_iter().zip(leaf_tones).enumerate() {
++        push(l.m, Some(l.uv), foliage(tc, 0.0, 0.16, 0.0, s ^ (0x80 + i as u32)).extras(0b1001).cards());
++    }
+     for (i, (l, tc)) in b.leaves.into_iter().zip(leaf_tones).enumerate() {
+-        push(l.m, Some(l.uv), foliage(tc, 0.45, 0.42, 0.04, s ^ (0x60 + i as u32)).cards());
++        push(l.m, Some(l.uv), foliage(tc, 0.22, 0.16, 0.04, s ^ (0x60 + i as u32)).cards());
+     }
+-    for (i, (l, tc)) in b.herbs.into_iter().zip([[0.055, 0.1, 0.024], [0.034, 0.068, 0.026]]).enumerate() {
+-        push(l.m, Some(l.uv), foliage(tc, 0.5, 0.3, 0.03, s ^ (0x68 + i as u32)).cards());
++    for (i, (l, tc)) in b.herbs.into_iter().zip([[0.055, 0.092, 0.032], [0.036, 0.066, 0.032]]).enumerate() {
++        push(l.m, Some(l.uv), foliage(tc, 0.3, 0.2, 0.03, s ^ (0x68 + i as u32)).cards());
+     }
+-    for (i, (l, tc)) in b.grass.into_iter().zip([[0.032, 0.058, 0.017], [0.05, 0.064, 0.019], [0.12, 0.1, 0.05]]).enumerate() {
++    for (i, (l, tc)) in b.grass.into_iter().zip([[0.036, 0.058, 0.024], [0.052, 0.064, 0.026], [0.12, 0.1, 0.055]]).enumerate() {
+         push(l.m, Some(l.uv), foliage(tc, 0.2, 0.18, 0.0, s ^ (0x70 + i as u32)).number(1, 0.85).cards());
+     }
+     push(b.seeds.m, Some(b.seeds.uv), foliage([0.24, 0.19, 0.11], 0.1, 0.1, 0.15, s ^ 0x78).cards());
+-    push(b.white.m, Some(b.white.uv), foliage([0.8, 0.8, 0.74], 0.05, 0.2, 0.0, s ^ 0x79).cards());
+-    push(b.yellow.m, Some(b.yellow.uv), foliage([0.7, 0.48, 0.02], 0.05, 0.7, 0.0, s ^ 0x7a).cards());
++    push(b.white.m, Some(b.white.uv), foliage([0.78, 0.78, 0.72], 0.0, 0.1, 0.0, s ^ 0x79).cards());
++    push(b.yellow.m, Some(b.yellow.uv), foliage([0.7, 0.48, 0.02], 0.05, 0.25, 0.0, s ^ 0x7a).cards());
+     if !b.eye.indices.is_empty() {
+         out.push(Part::new(b.eye, [0.6, 0.38, 0.02]));
+     }
+@@ -1092,6 +1289,12 @@ mod tests {
+         assert!(th > 40_000 && th < 96_000, "{th} triangles at High");
+         assert!(tl <= th, "Low {tl} over High {th}");
+         let Output::Parts(parts) = high else { panic!("parts expected") };
++        // The leaf-spray cards (the foliage leaf with the cut-out bit) all
++        // sit in uv row 2, where the cut draws broad toothed leaves (rows 0
++        // and 1 are the oak's lobed sprays), and they carry the hedge.
++        let sprays: Vec<_> = parts.iter().filter(|p| p.surface.as_ref().is_some_and(|s| s.block[0] == 20 && s.block[1] == 0 && s.block[2] & 0b1000 != 0)).collect();
++        assert!(sprays.iter().map(|p| p.mesh.indices.len() / 3).sum::<usize>() > 6_000, "too few spray cards");
++        assert!(sprays.iter().all(|p| p.uvs.iter().all(|uv| (2.0..=3.0).contains(&uv[1]))), "a spray card outside uv row 2");
+         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+         for p in &parts {
+             assert!(p.uvs.is_empty() || p.uvs.len() == p.mesh.vertices.len(), "uvs don't match vertices");
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/hedgerow.rs b/examples/proc-field/kits/evani-kit-proc-field/src/hedgerow.rs
+index 4e12c42901d7f8bb681dae3c845e248b195f2db1..cefbfeeecb86798928040b993c23424200dd630f 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/hedgerow.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/hedgerow.rs
+@@ -178,11 +178,11 @@ pub fn draw(world: &mut World) {
+             "render.light.color",
+             ParamValue::Color([1.0, 0.98, 0.95]),
+         );
+-        set(&mut reg, "render.light.intensity", ParamValue::F32(4.6));
++        set(&mut reg, "render.light.intensity", ParamValue::F32(4.7));
+         set(
+             &mut reg,
+             "render.ambient",
+-            ParamValue::Color([0.195, 0.197, 0.203]),
++            ParamValue::Color([0.16, 0.162, 0.168]),
+         );
+         set(&mut reg, "render.ao.strength", ParamValue::F32(0.8));
+         set(
+@@ -200,11 +200,12 @@ pub fn draw(world: &mut World) {
+             "render.shadow_tint_strength",
+             ParamValue::F32(0.0),
+         );
+-        set(&mut reg, "look.stylizedpbr.env_spec", ParamValue::F32(0.08));
++        set(&mut reg, "look.stylizedpbr.env_spec", ParamValue::F32(0.03));
+         set(&mut reg, "look.stylizedpbr.fill", ParamValue::F32(0.07));
+         set(&mut reg, "render.ibl.strength", ParamValue::F32(0.12));
+-        // Soil and matte leaves mirror little of the room.
+-        set(&mut reg, "render.ibl.specular", ParamValue::F32(0.1));
++        // Soil and matte leaves mirror little of the room (no grazing
++        // sheen on the soil, no white glare on the leaves).
++        set(&mut reg, "render.ibl.specular", ParamValue::F32(0.04));
+         set(&mut reg, "render.exposure", ParamValue::F32(0.5));
+         set(
+             &mut reg,
+@@ -224,7 +225,7 @@ pub fn draw(world: &mut World) {
+         set(
+             &mut reg,
+             "look.stylizedpbr.pcss_light_deg",
+-            ParamValue::F32(6.0),
++            ParamValue::F32(3.5),
+         );
+         set(
+             &mut reg,

@@ -1,0 +1,762 @@
+diff --git a/crates/evani-material-nature/shaders/sea_common.wgsl b/crates/evani-material-nature/shaders/sea_common.wgsl
+index d3e507dd76e5ff8af46b5d9a2e105d9df0e6589c..25435c51fb3f86a74393607f1adc7c85fcc106e4 100644
+--- a/crates/evani-material-nature/shaders/sea_common.wgsl
++++ b/crates/evani-material-nature/shaders/sea_common.wgsl
+@@ -54,6 +54,10 @@ const FAR_T: f32 = 1.0e9;
+ // The sea repeats every 300 s: each frequency is a whole multiple of W0.
+ const W0: f32 = 0.0209439510;
+ const WATER_F0: f32 = 0.02;
++// Wet sand against dry, per channel: about half as bright (the water in its
++// pores sends the light on into the grains), keeping its warm colour. The
++// swash's wet line and every bed under a beach's water wear it.
++const WET_SAND: vec3<f32> = vec3<f32>(0.58, 0.53, 0.47);
+ 
+ // ---- per-pixel setup ------------------------------------------------------
+ 
+@@ -403,7 +407,9 @@ fn breakers(p: vec2<f32>, full: bool) -> Br {
+     let d = s * u.beach.x;
+     let land = land_dir();
+     let along = dot(p - u.centre.xz, vec2<f32>(-land.y, land.x));
+-    let env = smoothstep(150.0, 55.0, s) * smoothstep(0.0, 0.35, d);
++    // (On a beach the swell rows stand only over the last hundred metres or so:
++    // further out the open sea's own waves carry on, short-crested.)
++    let env = smoothstep(110.0, 40.0, s) * smoothstep(0.0, 0.35, d);
+     let shoal = clamp(pow(max(d, 0.05) / 14.0, -0.25), 0.3, 2.5);
+     // Slow sets: groups of bigger waves drift along the beach.
+     let group = 0.45 + 0.55 * drift_noise(along * 0.025, 1.0);
+@@ -415,18 +421,28 @@ fn breakers(p: vec2<f32>, full: bool) -> Br {
+     for (var j = 0; j < trains; j = j + 1) {
+         let lam = breaker_len() * select(1.0, 0.61, j == 1);
+         let w = br_w(lam);
+-        let a = min(breaker_h() * env * shoal * group * select(1.0, 0.55, j == 1), room);
+-        room = room - max(a, 0.0);
+-        if (a <= 1e-4) {
+-            continue;
+-        }
+         // Peeling: each cycle breaks early in some stretches.
+         let off = (vn1(along * 0.018) - 0.5) * 4.5 + (vn1(along * 0.07 + 9.0) - 0.5) * 1.4 + 2.1 * f32(j);
+         let ph = w * tau + TAU * br_turns(w) + off;
+         let cyc = floor(ph / TAU);
++        // (Out past the surf the swell's crests are short: lengths of some
++        // 30 to 80 m, rising and dying away along the crest and offset from
++        // one wave to the next, not long rows parallel to the beach; they
++        // join into whole crests as they come in to break.)
++        let short = mix(1.0, 0.15 + 0.85 * vn1(along / 40.0 + cyc * 1.9 + f32(j) * 3.7 + 70.0), smoothstep(25.0, 60.0, s));
++        let a = min(breaker_h() * env * shoal * group * select(1.0, 0.55, j == 1) * short, room);
++        room = room - max(a, 0.0);
++        if (a <= 1e-4) {
++            continue;
++        }
+         let e = vn1(along * 0.04 + cyc * 3.1 + f32(j) * 7.0);
+         let rel = a / max(d, 0.05);
+-        let brk = smoothstep(0.12 + 0.14 * e, 0.3 + 0.2 * e, rel);
++        // (A crest breaks in sections some 20 to 60 m long, staggered from
++        // one wave to the next, with unbroken green face between them: a
++        // swell spread over a few headings breaks in short lengths with
++        // many ends, never in one wall down the whole beach.)
++        let sect = smoothstep(0.3, 0.55, vn1(along / 38.0 + cyc * 2.7 + f32(j) * 5.1 + 40.0));
++        let brk = smoothstep(0.12 + 0.14 * e, 0.3 + 0.2 * e, rel) * sect;
+         // Lean: the shoreward face steepens as it breaks.
+         let lean = 0.62 * brk;
+         let f = ph - lean * (1.0 - cos(ph));
+@@ -445,7 +461,8 @@ fn breakers(p: vec2<f32>, full: bool) -> Br {
+             o.white = max(o.white, brk * smoothstep(-0.45, 0.0, psi) * exp(-max(psi, 0.0) * 0.35));
+             o.lip = max(o.lip, brk * pow(c, 5.0) * smoothstep(0.6, -0.2, psi));
+             // Lace left in the surf zone after a wave has broken.
+-            o.white = max(o.white, smoothstep(0.16, 0.36, rel) * (0.35 + 0.5 * exp(-0.3 * max(psi, 0.0))) * 0.75);
++            // (Sparse behind the lengths that rolled in unbroken.)
++            o.white = max(o.white, smoothstep(0.16, 0.36, rel) * (0.35 + 0.5 * exp(-0.3 * max(psi, 0.0))) * 0.25 * mix(0.15, 1.0, sect));
+             o.brk = max(o.brk, brk);
+         }
+     }
+@@ -834,6 +851,35 @@ fn cover(foam: f32, pat: f32) -> f32 {
+     return smoothstep(1.05 - f, 1.3 - f, pat) * sqrt(f) * smoothstep(0.08, 0.25, f);
+ }
+ 
++// Foam filaments (0..1): the thin lines a spent wave leaves on clear water,
++// the rims of its burst patches. Thin bright curves a few centimetres wide
++// (never thinner than the pixel `fp`, m) along the level lines of a warped
++// noise, broken into lengths of one to a few metres, with a finer, shorter
++// set among them: an open lace with clear water in its meshes, no cells.
++fn filaments(p: vec2<f32>, fp: f32, net_k: f32) -> f32 {
++    let q = p + vnoise(p * 0.23 + 4.1).yz * 0.9 + vnoise(p * 0.9 + 1.7).yz * 0.22;
++    let a = vnoise(q * 1.2);
++    let b = vnoise(q * 3.1 + vec2<f32>(3.3, 8.1));
++    // Distance to the level line (m): the value's gap over its slope.
++    let da = abs(a.x - 0.5) / max(length(a.yz) * 1.2, 0.25);
++    let db = abs(b.x - 0.5) / max(length(b.yz) * 3.1, 0.6);
++    let w = max(0.018, fp * 0.8);
++    let la = 1.0 - smoothstep(w * 0.4, w * 1.3, da);
++    let lb = 1.0 - smoothstep(w * 0.3, w * 0.9, db);
++    let keep_a = smoothstep(0.3, 0.55, vnoise(p * 0.8 + 9.1).x);
++    let keep_b = smoothstep(0.42, 0.65, vnoise(p * 1.9 + 2.6).x);
++    // Small patches of open net among them (`net_k`, 0..1): the thin white
++    // walls of burst foam cells some 30 to 50 cm across, bent by the warp,
++    // broken in places (white lines only, no dark rims), fading out where a
++    // pixel is too coarse to hold them.
++    var net = 0.0;
++    if (net_k > 0.0) {
++        let qn = q + vnoise(p * 2.1 + 3.9).yz * 0.12;
++        net = smoothstep(0.95, 0.99, cells(qn * 2.6)) * smoothstep(0.6, 0.8, vnoise(p * 0.45 + 6.6).x) * smoothstep(0.3, 0.6, vnoise(p * 3.7 + 1.1).x) * (1.0 - smoothstep(0.02, 0.06, fp)) * net_k;
++    }
++    return max(max(la * keep_a, 0.75 * lb * keep_b), 0.8 * net);
++}
++
+ // ---- light ----------------------------------------------------------------------
+ 
+ fn sky(dir: vec3<f32>) -> vec3<f32> {
+@@ -902,7 +948,18 @@ fn glitter(p: vec2<f32>, fp: f32, d: f32, noh: f32, voh: f32, dist: f32) -> f32
+         }
+         r[j] = min(n / max(lam, 1e-4), 6.0);
+     }
+-    let ratio = mix(r.x, r.y, fr);
++    var ratio = mix(r.x, r.y, fr);
++    // (At a beach the light of each cell's facets gathers into one sparkle
++    // at a random spot of the cell, of its own size, its mean over the cell
++    // still 1: a field of fine points of varied size and spacing, not a
++    // lattice of cell-sized dots in rows along the wave faces.)
++    if (u.beach.x > 0.0) {
++        let fc = p / cell - floor(p / cell);
++        let at = vec2<f32>(0.2, 0.2) + 0.6 * vec2<f32>(hash2(c + vec2<i32>(7, 3)), hash2(c + vec2<i32>(19, 41)));
++        let rad = 0.16 + 0.24 * hash2(c + vec2<i32>(5, 77));
++        let dd = length(fc - at) / rad;
++        ratio = ratio * exp(-2.0 * dd * dd) / (PI * rad * rad * 0.5);
++    }
+     return mix(1.0, ratio, g * smoothstep(3.0, 20.0, dist));
+ }
+ 
+@@ -1190,7 +1247,9 @@ fn swash_shade(px: Px) -> Shade {
+     let ps = u.eye + px.rd * px.ts;
+     let s = shore_s(ps.xz);
+     let e = ps.y - u.centre.y;
+-    if (s > 2.0 || e < -0.05 || e > breaker_h() * 1.2 + 0.3) {
++    // (A bed that wanders off the beach's plane stands out of the water a
++    // few metres out in places: the swash runs up it there too.)
++    if (s > 6.0 || e < -0.05 || e > breaker_h() * 1.2 + 0.3) {
+         return o;
+     }
+     let land = land_dir();
+@@ -1198,34 +1257,59 @@ fn swash_shade(px: Px) -> Shade {
+     let lam = breaker_len();
+     let w = br_w(lam);
+     let group = 0.45 + 0.55 * drift_noise(along * 0.025, 1.0);
+-    let run = 0.55 * breaker_h() * group * 0.9;
++    // (Each run-up reaches its own way along the beach: further in some
++    // stretches a few metres long, shorter in others, so its edge scallops
++    // instead of running straight.)
++    let reach = 0.65 + 0.7 * vn1(along * 0.17 + 5.0);
++    // (Up to some 0.15 m, 2 to 3 m along a gentle beach, for half-metre
++    // breakers spent in a wide surf zone.)
++    let run = 0.22 * breaker_h() * group * 0.9 * reach;
++    // The set-up: the breaking waves pile the water up on the beach, more
++    // behind the bigger breakers and less between, so the water's edge never
++    // falls back to one straight line: even at the end of the backwash a
++    // thin sheet stays this high, curving in and out by a metre or a few
++    // along the beach.
++    let setup = breaker_h() * (0.02 + 0.12 * vn1(along / 14.0 + 2.0) + 0.08 * vn1(along / 5.0 + 7.0));
+     let f = fract(br_turns(w) + ((vn1(along * 0.018) - 0.5) * 4.5 + (vn1(along * 0.07 + 9.0) - 0.5) * 1.4) / TAU);
+     var eta = run * cos((f - 0.3) / 0.7 * PI * 0.5);
+     if (f < 0.3) {
+         eta = run * sin(f / 0.3 * PI * 0.5);
+     }
+-    let th = eta - e;
++    let th = setup + eta - e;
++    let eu = e - setup;
+     // Time since the sheet last left this height (backwash), for the wet line.
+-    let fe = 0.3 + 0.7 * (2.0 / PI) * acos(clamp(e / max(run, 1e-3), -1.0, 1.0));
++    let fe = 0.3 + 0.7 * (2.0 / PI) * acos(clamp(eu / max(run, 1e-3), -1.0, 1.0));
+     let dry = select(0.0, (f - fe) * TAU / w, f > fe && f >= 0.3);
+-    let wet = select(exp(-max(dry, 0.0) / 5.0), 1.0, th > 0.0) * smoothstep(run + 0.05, run * 0.7, e);
++    let wet = select(exp(-max(dry, 0.0) / 5.0), 1.0, th > 0.0) * smoothstep(run + 0.05, run * 0.7, eu);
+     o.hit = wet > 0.002 || th > 0.0;
+     if (!o.hit) {
+         return o;
+     }
+     o.t = px.ts;
+-    // Wet sand darkens; the sheet reflects the sky and carries a foam edge.
+-    var m = mix(vec3<f32>(1.0), vec3<f32>(0.55, 0.58, 0.62), wet);
++    // Wet sand darkens to about half (the water in its pores sends the light
++    // on into the grains) and keeps its warm colour; the sheet reflects the
++    // sky and carries a foam edge.
++    var m = mix(vec3<f32>(1.0), WET_SAND, wet);
+     var a = vec3<f32>(0.0);
+     if (th > 0.0) {
+         let film = clamp(th / 0.04, 0.0, 1.0);
+         let fres = mix(0.02, 0.2, pow(1.0 - abs(px.rd.y), 5.0)) * film;
+-        let edge = smoothstep(0.0, 0.03, th) * (1.0 - smoothstep(0.03, 0.12, th));
+-        let pat = lace(ps.xz * 1.4, quality() < 2);
+-        let fo = cover(edge * 1.1 + 0.15 * film * select(1.0, 0.0, f > 0.3), pat) * u.foam.w;
++        // Its front: one thin line of foam over its first centimetres of
++        // depth (some 0.3 to 0.6 m up the sand), softly torn; behind it
++        // filaments of lace over the clear sheet, gone as it deepens. While
++        // the sheet runs back down only a fainter line stays.
++        let fp = u.px * px.ts / max(abs(px.rd.y), 0.08);
++        let edge = smoothstep(0.0, 0.003, th) * (1.0 - smoothstep(0.008, 0.022, th));
++        let torn = 0.6 + 0.4 * smoothstep(0.3, 0.65, vnoise(ps.xz * 2.3 + 5.0).x);
++        var fil = 0.0;
++        if (quality() >= 2) {
++            fil = filaments(ps.xz, fp, 0.0) * smoothstep(0.003, 0.01, th) * (1.0 - smoothstep(0.02, 0.05, th));
++        }
++        let rising = select(0.6, 1.0, f <= 0.3);
++        let fo = clamp(max(edge * torn * rising, 0.85 * fil), 0.0, 1.0) * smoothstep(0.0, 0.25, u.foam.w);
+         let amb = sky(vec3<f32>(0.0, 1.0, 0.0)) * 0.6;
+         m = m * (1.0 - fres) * (1.0 - fo);
+-        a = fres * sky(reflect(px.rd, vec3<f32>(0.0, 1.0, 0.0))) + fo * (amb + u.sun_col * max(u.sun.y, 0.0) * 0.8) * 0.95;
++        a = fres * sky(reflect(px.rd, vec3<f32>(0.0, 1.0, 0.0))) + fo * (amb * 1.15 + u.sun_col * max(u.sun.y, 0.0) * 1.0);
+     }
+     o.m = m;
+     o.a = a;
+diff --git a/crates/evani-material-nature/shaders/sea_field.wgsl b/crates/evani-material-nature/shaders/sea_field.wgsl
+index 85499debcfb27c3912f3d755688dfdc93cbc230c..7a2e9b14ad853a994ecce1cb320a3f3e0275aa52 100644
+--- a/crates/evani-material-nature/shaders/sea_field.wgsl
++++ b/crates/evani-material-nature/shaders/sea_field.wgsl
+@@ -290,13 +290,14 @@ fn vs_main(@builtin(vertex_index) vi: u32) -> MeshOut {
+             }
+         }
+     }
+-    // No vertex under the bed. (Over a beach only where the bed lies 15 cm
+-    // or more under the level: lifted to 15 cm over the bed everywhere, the
+-    // mesh rode 15 cm over the dry sand too and drew a sheet of water up the
+-    // whole beach. Over the last 15 cm and the sand it stays at the level,
+-    // where the bed hides it. An open sea, never shallower than 50 cm, is as
+-    // before.)
+-    wp.y = max(wp.y, u.centre.y - max(depth_at(p0), 0.15) + 0.15);
++    // No vertex under the bed, where there is water over it. (Where the beach
++    // stands out of the water, the lift would carry the mesh up the dry
++    // sand, 15 cm over it all the way up, a sheet of water drawn over the
++    // whole beach: from the last 15 cm of depth on, the lift stops at the
++    // level, so the mesh runs on under the sand, which hides it. An open sea,
++    // never shallower than 50 cm, lifts as before.)
++    let lift_depth = max(depth_at(p0), 0.15);
++    wp.y = max(wp.y, u.centre.y + 0.15 - lift_depth);
+     var o: MeshOut;
+     let d = wp - u.eye;
+     let f = normalize(u.fwd);
+@@ -1077,10 +1078,27 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+     dbg_r = dbg_r * thin;
+     dbg_b = dbg_b * thin;
+     let thick = path * abs(rd.y);
+-    let contact = select(0.0, (1.0 - smoothstep(0.0, 0.35 + 0.5 * u.foam.w, thick)) * smoothstep(6.0, 2.0, depth_at(p3.xz)), px.scene);
+-    let shore = max(br.white * 1.15, contact * 0.9) * u.foam.w;
++    // The water's edge over a beach: a thin line of foam where the water
++    // thins to nothing on the bed, and filaments of lace trailing over the
++    // clear shallows behind it, gone by some 30 cm of depth (not a milky
++    // veil over the whole shallows). They are their own pattern, drawn as
++    // they are (`shore_lines`), not eroded into lace again.
++    let near_shore = select(0.0, smoothstep(6.0, 2.0, depth_at(p3.xz)), px.scene);
++    var shore_lines = 0.0;
++    if (near_shore > 0.0) {
++        // (With breakers the swash's sheet runs on up the sand past the
++        // still waterline and draws the edge's line at its own front
++        // (`swash_shade`): none here, where the water only runs on.)
++        let edge_line = select(1.0 - smoothstep(0.004, 0.012 + 0.01 * u.foam.w, thick), 0.0, breakers_on());
++        var fil = 0.0;
++        if (level >= 2) {
++            fil = (1.0 - smoothstep(0.04, 0.15, thick)) * filaments(p3.xz, fp_iso, 0.7) * 0.85;
++        }
++        shore_lines = near_shore * max(edge_line * (0.7 + 0.3 * vnoise(p3.xz * 2.1 + 3.0).x), fil) * smoothstep(0.0, 0.25, u.foam.w);
++    }
++    let shore = br.white * 1.15 * u.foam.w;
+     foam = max(foam, shore);
+-    dbg_r = max(dbg_r, shore);
++    dbg_r = max(dbg_r, max(shore, shore_lines));
+     // A breaking crest: white water where the lip goes over and falls, and
+     // the patch it leaves behind (High and Ultra), fading as the wave moves on.
+     var white = 0.0;
+@@ -1148,6 +1166,7 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+         }
+         cov = max(cov, wc * (0.65 + 0.2 * white));
+     }
++    cov = max(cov, shore_lines);
+     let solid = smoothstep(0.55, 0.95, max(foam, white));
+     let alb = mix(vec3<f32>(0.8, 0.86, 0.88), vec3<f32>(0.95), solid);
+     let fol = max(dot(normalize(n + vec3<f32>(0.0, 0.8, 0.0)), lsun), 0.0);
+@@ -1210,7 +1229,10 @@ fn fd_shade(p0: vec2<f32>, p3: vec3<f32>, px: Px, bk: vec2<f32>, ngv: vec3<f32>,
+         }
+     }
+     let keep_c = (1.0 - fres) * (1.0 - cov);
+-    o.m = keep_c * trans * (1.0 - haze) * (1.0 - mist);
++    // (The ground under a beach's water is wet: as dark as the swash's wet
++    // sand, so the bed doesn't brighten where the water closes over it.)
++    let wet_bed = select(vec3<f32>(1.0), WET_SAND, px.scene && u.beach.x > 0.0);
++    o.m = keep_c * trans * wet_bed * (1.0 - haze) * (1.0 - mist);
+     var add = (1.0 - fres) * body_light + fres * refl + spec;
+     add = add * (1.0 - cov) + foam_lit * cov;
+     // Under a lip: its underside in its own shadow, the sky hidden by it, its
+diff --git a/crates/evani-procedural-lib/src/oceans.rs b/crates/evani-procedural-lib/src/oceans.rs
+index f78176324b597f8a667fdf4b0142907434758c3d..c97dfe52c137620ea8c973db5e39e9c17fe2c28b 100644
+--- a/crates/evani-procedural-lib/src/oceans.rs
++++ b/crates/evani-procedural-lib/src/oceans.rs
+@@ -11,15 +11,21 @@
+ //!   shallows show the bed through them. A host draws the bed as its own
+ //!   ground ([`Edge::bed_rotation`], [`Edge::ground`]); the sea reads it
+ //!   through the water.
++//!   The water's edge is the sea's swash running up the sand and back: its
++//!   front scallops in and out along the beach (the sea's own run-up and
++//!   set-up, which vary with the breakers along it), a thin line of foam on
++//!   it and filaments of lace behind; the sand it leaves is wet and darker.
+ //! * The wave foam block (`water-wave-foam`, a part) lies on the bed under
+-//!   the shallows ([`Edge::foam`]): its sheet takes the bed's tilt, its front
+-//!   (the fresh froth) faces the land at the waterline and its lace trails
+-//!   out to sea under the clear shallow water, fading by its reach; the
+-//!   sea's own swash runs up over its front. Its water is the bed's tone
+-//!   ([`BED`]), so only its foam shows.
++//!   the clear shallows ([`Edge::foam`]): its sheet takes the bed's slope,
++//!   its front faces the land a little out from the waterline, under the
++//!   water, and its lace trails out to sea under the shallows, fading out
++//!   by its reach. Its water is the wet bed's tone ([`FOAM_WATER`]), so its
++//!   sheet vanishes into the bed and only its lace shows, through the water.
+ //! * The dynamic sky dome and the distance fog are parts: the sky lights the
+ //!   water and the sea mirrors it; the fog's reach is set for the open sea
+-//!   ([`FOG`]) so only the far water and the horizon haze over.
++//!   ([`FOG`], its floor [`FOG_FLOOR`] under the water) so the near and
++//!   middle sea keep their colour and chop and only the last kilometres to
++//!   the horizon haze over.
+ //!
+ //! Every value here is the composite's own: how its blocks are laid and
+ //! fitted together. No block's own look is drawn or changed here. Written
+@@ -28,40 +34,54 @@
+ use evani_core::params::ParamValue;
+ 
+ /// The beach's rise per metre by default: a sand shelf steep enough that
+-/// the open sea's chop stands close in and the breakers break 15 to 40 m out
+-/// (round 2; 0.03 before kept the near sea a smooth shoal of swell rows).
++/// the open sea's chop stands close in and the breakers stand some 20 to
++/// 50 m out (round 1's 0.03 kept the near sea a smooth shoal of long rows).
+ pub const SLOPE: f32 = 0.06;
+-/// The bed's tone (linear): plain sand, the staging under the water's edge
+-/// and the foam sheet's water, so the sheet's edges vanish into the bed.
+-pub const BED: [f32; 3] = [0.4, 0.36, 0.29];
++/// The dry sand's tone (linear): a warm, light beach sand.
++pub const BED: [f32; 3] = [0.36, 0.3, 0.22];
+ /// Where the foam sheet's front lies (m up the bed from the waterline;
+-/// negative: out over the shallows): just up the beach, under the swash.
+-pub const FOAM_FRONT: f32 = 0.6;
+-/// The foam sheet's base from the bed (m, along its normal): 4 cm under it,
+-/// so its low swell (5 to 17 cm over its base) lies 1 to 13 cm over the bed.
+-pub const FOAM_SINK: f32 = -0.04;
++/// negative: out over the shallows): far enough out that its low swell
++/// stays under the water, so the sheet never stands on the sand.
++pub const FOAM_FRONT: f32 = -3.5;
++/// The foam sheet's base from the bed (m, along the bed's normal): its low
++/// swell (some 5 to 17 cm over its base) lies a few centimetres over the
++/// bed, never through it.
++pub const FOAM_SINK: f32 = -0.05;
+ /// The foam sheet's width (m, square): wide enough along the waterline for
+-/// the view, and deep enough that its far edge lies under water too deep to
+-/// see the bed through; how far out its lace reaches (m).
+-pub const FOAM_SIZE: f32 = 80.0;
+-pub const FOAM_REACH: f32 = 16.0;
+-/// The fresh froth's depth (the block's `fresh`, 0 to 2): a thin band about
+-/// a metre deep along the waterline.
+-pub const FOAM_FRESH: f32 = 0.35;
+-/// The distance fog over the open sea: four of the fog block's own params
+-/// (the rest is its folded recipe). Clear for the first few hundred metres,
+-/// a light sea haze that whitens only the last kilometres to the horizon,
+-/// in a low layer over the water with a trace aloft.
+-/// (Round 2: the fog's far mist, `lie`, is a staging's 60 m mist that
+-/// greyed every bit of sea past it into a flat slab under the horizon: off
+-/// over the open sea, so the sea under the horizon stays dark blue.)
++/// the whole view; and how far out its lace reaches (m), over the shallows
++/// only (round 1: 24 m of froth and lace, a white band on the water).
++pub const FOAM_SIZE: f32 = 160.0;
++pub const FOAM_REACH: f32 = 12.0;
++/// The fresh froth's depth (the block's `fresh`, 0 to 2): none (the sea's
++/// own swash draws the foam line at the water's edge; a band of round froth
++/// under it read as sponge).
++pub const FOAM_FRESH: f32 = 0.0;
++/// The lace's width (the block's `lace`, 0 to 2): thin.
++pub const FOAM_LACE: f32 = 0.6;
++/// The foam sheet's water (linear): the bed's own sand, so its sheet
++/// vanishes into the bed (the sea wets both alike under the water).
++pub const FOAM_WATER: [f32; 3] = BED;
++/// The distance fog over the open sea: five of the fog block's own params
++/// (the rest is its folded recipe), each inside the block's own range (a
++/// visibility of at most 2 km, starting at most 200 m out: round 1 asked
++/// for 16 km from 400 m, out of range, and got a dense 2 km haze that
++/// greyed the far sea into a flat strip under the horizon). The fog's floor
++/// lies [`FOG_FLOOR`] m under the water and it thins by e every
++/// [`FOG_HEIGHT`] m over it, so at the sea's surface it is a tenth or so as
++/// dense: a clear coastal morning, the haze only in the last kilometres. No
++/// low mist on the far "ground" (the sea), a trace aloft.
+ pub const FOG: [(&str, f32); 5] = [
+-    ("procedural.sky.distance_fog.start", 1500.0),
+-    ("procedural.sky.distance_fog.visibility", 40_000.0),
+-    ("procedural.sky.distance_fog.height", 160.0),
++    ("procedural.sky.distance_fog.start", 200.0),
++    ("procedural.sky.distance_fog.visibility", 2000.0),
++    (FOG_HEIGHT_PARAM, FOG_HEIGHT),
+     ("procedural.distance_fog.aloft", 0.004),
+     ("procedural.distance_fog.lie", 0.0),
+ ];
++/// The fog's layer param (m: it thins by e every this many metres up).
++pub const FOG_HEIGHT_PARAM: &str = "procedural.sky.distance_fog.height";
++pub const FOG_HEIGHT: f32 = 30.0;
++/// Where the fog's floor lies (m, under the water's level).
++pub const FOG_FLOOR: f32 = -140.0;
+ 
+ /// The sea's straight edge: a point on the waterline, the way to the land
+ /// (a unit vector over plan x, z) and the bed's rise per metre.
+@@ -127,53 +147,70 @@ impl Edge {
+         [x / l, 1.0 / l, z / l]
+     }
+ 
+-    /// Where the wave foam block's sheet is laid on the bed (its base's
+-    /// middle), its turn about y (radians) and its tilt (the bed's): its
+-    /// front edge (the sheet's +z side) `front` metres up the bed from the
+-    /// waterline (negative: out to sea; a few cm less, as the tilt draws the
+-    /// sheet's depth in a hair in plan) and facing the land, the sheet
++    /// Where the wave foam block's sheet is laid on the bed: its base's
++    /// middle, its turn about y (radians) and its up (the bed's normal). Its
++    /// front edge (the sheet's +z side) lies `front` metres up the bed from
++    /// the waterline (negative: out to sea) facing the land, the sheet
+     /// running out to sea from there, centred across from `along` (a plan
+     /// point whose foot on the waterline the sheet's middle faces), its base
+-    /// `sink` metres from the bed.
+-    pub fn foam(&self, along: [f32; 2], front: f32, size: f32, sink: f32) -> ([f32; 3], f32, [f32; 4]) {
++    /// `sink` metres from the bed along its normal.
++    pub fn foam(&self, along: [f32; 2], front: f32, size: f32, sink: f32) -> ([f32; 3], f32, [f32; 3]) {
+         let u = self.up(along);
+         let foot = [along[0] - u * self.land[0], along[1] - u * self.land[1]];
++        // (Tilted, the sheet's depth spans a hair less in plan: cos of the
++        // slope, under 0.2 % on a beach.)
+         let mid = front - size * 0.5;
+         let p = [foot[0] + mid * self.land[0], foot[1] + mid * self.land[1]];
+         let n = self.normal();
+         let at = [p[0] + sink * n[0], self.ground(p) + sink * n[1], p[1] + sink * n[2]];
+-        (at, self.land[0].atan2(self.land[1]), self.bed_rotation())
++        (at, self.land[0].atan2(self.land[1]), n)
+     }
+ }
+ 
+ /// The wave foam block's link params on Oceans, by its own param names
+-/// (`procedural.water.wave_foam.*`): its sheet's size, its lace's reach and
+-/// its water in the wet bed's tone.
++/// (`procedural.water.wave_foam.*`): its sheet's size, its lace (no fresh
++/// froth, thin lace reaching [`FOAM_REACH`] out) and its water in the wet
++/// bed's tone.
+ pub fn foam_link() -> Vec<(&'static str, ParamValue)> {
++    foam_link_with(FOAM_REACH, FOAM_FRESH, FOAM_LACE, FOAM_WATER)
++}
++
++/// [`foam_link`] with its reach, fresh froth, lace and water given.
++pub fn foam_link_with(reach: f32, fresh: f32, lace: f32, water: [f32; 3]) -> Vec<(&'static str, ParamValue)> {
+     vec![
+         ("procedural.water.wave_foam.size", ParamValue::F32(FOAM_SIZE)),
+-        ("procedural.water.wave_foam.reach", ParamValue::F32(FOAM_REACH)),
+-        ("procedural.water.wave_foam.fresh", ParamValue::F32(FOAM_FRESH)),
+-        ("procedural.water.wave_foam.water", ParamValue::Color(BED)),
++        ("procedural.water.wave_foam.reach", ParamValue::F32(reach)),
++        ("procedural.water.wave_foam.fresh", ParamValue::F32(fresh)),
++        ("procedural.water.wave_foam.lace", ParamValue::F32(lace)),
++        ("procedural.water.wave_foam.water", ParamValue::Color(water)),
+     ]
+ }
+ 
+ /// Oceans' own setting of the sea at its edge, on top of the ocean waves'
+ /// recipe (none of it shows on an open sea with no beach): the waves that
+-/// rear up and break over the bed's shelf, the white water of the breaking
+-/// crests and the swash's foam edge on the sand (the sea's shore foam: the
+-/// recipe's 0 left the breakers as smooth rolls), and the shallows as clear
+-/// as coastal water over sand (the light through them shows the bed and
+-/// its caustics; deep water, past a few metres, is as the recipe's).
++/// rear up and break over the bed's shelf, in sections; the sea's shore
++/// foam on (the breaking crests' white water, the swash's foam line and the
++/// lace filaments over the shallows; the recipe's 0 left the breakers
++/// smooth rolls); and the shallows clear, so the bed and its caustics show
++/// through them (deep water, past a few metres, keeps the recipe's blue).
+ pub fn sea_edge() -> Vec<(&'static str, ParamValue)> {
+     vec![
+-        ("material.nature.water.breaker_height", ParamValue::F32(0.45)),
+-        ("material.nature.water.breaker_length", ParamValue::F32(22.0)),
+-        ("material.nature.water.foam", ParamValue::F32(0.35)),
+-        ("material.nature.water.clarity", ParamValue::F32(6.0)),
++        ("material.nature.water.breaker_height", ParamValue::F32(BREAKER_HEIGHT)),
++        ("material.nature.water.breaker_length", ParamValue::F32(BREAKER_LENGTH)),
++        ("material.nature.water.foam", ParamValue::F32(SHORE_FOAM)),
++        ("material.nature.water.clarity", ParamValue::F32(CLARITY)),
+     ]
+ }
+ 
++/// The breakers' height (m) and length (m) on Oceans' shelf.
++pub const BREAKER_HEIGHT: f32 = 0.5;
++pub const BREAKER_LENGTH: f32 = 26.0;
++/// The sea's shore foam strength (0 to 2).
++pub const SHORE_FOAM: f32 = 0.8;
++/// The water's clarity (m of water that tint the light to the deep colour):
++/// clear coastal water over sand.
++pub const CLARITY: f32 = 3.0;
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -220,38 +257,42 @@ mod tests {
+         assert!((0.0..=360.0).contains(&dir));
+     }
+ 
+-    /// The foam sheet lies on the bed: its front edge `front` up the bed
+-    /// from the waterline, facing the land, the sheet running out to sea, in
+-    /// the bed's plane with its swell over the bed and under the water out in
+-    /// the shallows.
++    /// The foam sheet lies on the bed under the shallows: its front edge
++    /// `front` from the waterline facing the land, the sheet running out to
++    /// sea, its up the bed's normal and its base `sink` from the bed; at its
++    /// front its highest swell (17 cm over its base) is still under the
++    /// water, so it never stands on the sand.
+     #[test]
+-    fn the_foam_lies_on_the_bed_facing_the_land() {
++    fn the_foam_lies_on_the_bed_under_the_shallows() {
+         let e = Edge::new([0.0, -6.0], 25.0, SLOPE);
+-        let (at, yaw, tilt) = e.foam([0.0, 0.0], FOAM_FRONT, FOAM_SIZE, FOAM_SINK);
+-        // The sheet's +z (its front) turned by yaw is the land's way.
++        let (at, yaw, n) = e.foam([0.0, 0.0], FOAM_FRONT, FOAM_SIZE, FOAM_SINK);
++        // The sheet's +z turned by yaw about y is the land's way.
+         assert!((yaw.sin() - e.land[0]).abs() < 1e-5 && (yaw.cos() - e.land[1]).abs() < 1e-5);
+-        assert!(e.up([at[0], at[2]]) < 0.0, "its middle is out to sea");
+-        // Its front edge, turned and tilted, is `front` up the bed, on it.
+-        let q = {
+-            let (s, c) = (yaw * 0.5).sin_cos();
+-            let t = tilt;
+-            [t[0] * c - t[2] * s, t[1] * c + t[3] * s, t[2] * c + t[0] * s, t[3] * c - t[1] * s]
+-        };
+-        for (x, z) in [(0.0, FOAM_SIZE * 0.5), (20.0, FOAM_SIZE * 0.5), (-15.0, -10.0)] {
+-            let r = rot(q, [x, 0.0, z]);
+-            let p = [at[0] + r[0], at[1] + r[1], at[2] + r[2]];
+-            let g = e.ground([p[0], p[2]]);
+-            assert!((p[1] - g - FOAM_SINK).abs() < 0.01, "base {FOAM_SINK} from the bed: {p:?} {g}");
+-            if z > 0.0 {
+-                // (Tilted, the sheet's half depth spans a hair less in plan:
+-                // its cosine, the normal's y.)
+-                let want = FOAM_FRONT - FOAM_SIZE * 0.5 * (1.0 - e.normal()[1]);
+-                assert!((e.up([p[0], p[2]]) - want).abs() < 0.01, "front edge {p:?}");
+-                assert!((want - FOAM_FRONT).abs() < 0.1);
+-            }
++        let front = [at[0] + yaw.sin() * FOAM_SIZE * 0.5, at[2] + yaw.cos() * FOAM_SIZE * 0.5];
++        assert!((e.up(front) - FOAM_FRONT).abs() < 0.05, "{front:?}");
++        assert!(e.up([at[0], at[2]]) < FOAM_FRONT, "its middle is out to sea");
++        assert_eq!(n, e.normal());
++        // Its base lies `sink` from the bed along the normal.
++        let off = at[1] - e.ground([at[0], at[2]]);
++        assert!((off - FOAM_SINK * n[1]).abs() < 0.01, "{off}");
++        // Its front's highest swell stays under the water's level.
++        assert!(e.ground(front) + FOAM_SINK + 0.17 < 0.0, "the front stands out of the water");
++    }
++
++    /// The fog's own params stay inside the fog block's ranges (visibility
++    /// 5 to 2000 m, start 0 to 200 m, layer 0.5 to 200 m), and its floor is
++    /// under the water.
++    #[test]
++    fn the_fog_stays_inside_its_range() {
++        for (n, x) in FOG {
++            let ok = match n.rsplit('.').next() {
++                Some("visibility") => (5.0..=2000.0).contains(&x),
++                Some("start") => (0.0..=200.0).contains(&x),
++                Some("height") => (0.5..=200.0).contains(&x),
++                _ => (0.0..=4.0).contains(&x),
++            };
++            assert!(ok, "{n} = {x}");
+         }
+-        // Its swell (5 to 17 cm over its base) is over the bed and, 3 m out,
+-        // under the water.
+-        assert!(FOAM_SINK + 0.05 > 0.0 && e.ground([0.0, -6.0 - 3.0 / 0.9]) + FOAM_SINK + 0.17 < 0.0);
++        assert!(FOG_FLOOR < 0.0);
+     }
+ }
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/oceans.rs b/examples/proc-field/kits/evani-kit-proc-field/src/oceans.rs
+index 0b558a706cdb36aea64d890132c97c9e8dc1c87b..1d860d445ee197034b4fe9dfee61404bc1337b5f 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/oceans.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/oceans.rs
+@@ -5,19 +5,19 @@
+ //! 1.7 m over the bed), tilted down about 8 degrees with a 60 degree
+ //! horizontal field of view, the horizon on the upper third, the near edge
+ //! of the water in the foreground and the open sea reaching to the horizon,
+-//! a mid-morning sun ahead on the right, out of frame, its glitter on the
+-//! right of the horizon.
++//! a mid-morning sun from the right, out of frame.
+ //!
+ //! Every block is linked in its folded version, never drawn here:
+ //!
+ //! * the ocean waves (`water-ocean-waves`) are merged in: the spectral sea
+ //!   draws the sea in their photoreal recipe;
+ //! * the wave foam (`water-wave-foam`) is a part, its sheet laid on the bed
+-//!   under the shallows, its froth at the waterline facing the land
++//!   under the clear shallows, its lace trailing out to sea
+ //!   (`evani_procedural_lib::oceans::Edge::foam`);
+ //! * the dynamic sky dome is a part, installed as a game installs it (the
+ //!   sky alone, its folded photoreal recipe), its sun following the light;
+-//! * the distance fog is a part, its reach set for the open sea.
++//! * the distance fog is a part, its reach set for the open sea and its
++//!   floor laid under the water (`oceans::FOG_FLOOR`).
+ //!
+ //! The water's edge is Oceans' own: the sea's straight beach, its bed drawn
+ //! here as one plain, matte ground plane at the beach's slope (the staging
+@@ -46,6 +46,7 @@ use evani_render::{MeshId, MeshInstance, RenderWorld};
+ 
+ const KEY: &str = "water-oceans";
+ const FOAM: &str = "water-wave-foam";
++const FOG: &str = "sky-distance-fog";
+ /// The reference's camera: eye height over the bed, tilt down, horizontal
+ /// field of view (prompt.txt: "tilted down about 6 degrees ... horizon on
+ /// the upper third"; the picture's horizon is 29% down, about 8 degrees at
+@@ -58,13 +59,21 @@ const ASPECT: f32 = 1672.0 / 941.0;
+ /// The waterline straight ahead of the player (m) and the way the land lies
+ /// (degrees from behind the player towards the left): the reference's
+ /// waterline runs from close on the right to far on the left.
+-const WATERLINE: f32 = 6.0;
+-const SHORE_TURN: f32 = 24.0;
++const WATERLINE: f32 = 6.5;
++const SHORE_TURN: f32 = 30.0;
+ /// The sea's middle and half its size (m), as the ocean waves' scene.
+ const SEA_CENTRE: [f32; 2] = [0.0, -150.0];
+ const SEA_HALF: f32 = 3000.0;
+ /// The moment the waves stand at.
+ const TIME_S: f32 = 100.0;
++/// The picture's exposure: a photo of a bright coast in the morning sun,
++/// the sand a mid-tone and the sky a full blue.
++const EXPOSURE: f32 = 0.44;
++/// The sun: ahead on the right and fairly low, mid-morning (degrees from
++/// the way the player faces, and up), so its glitter lies on the right of
++/// the horizon as the reference's does.
++const SUN_AZ: f32 = 40.0;
++const SUN_EL: f32 = 26.0;
+ /// The open sea's floor: a level plane this far under the water (m) from
+ /// where the shelf reaches it out past the horizon, so every pixel of the
+ /// sea has a ground behind it and the fog block reads the sea's distance
+@@ -90,9 +99,16 @@ pub struct Oceans {
+     foam_front: F32Param,
+     foam_sink: F32Param,
+     floor_depth: F32Param,
+-    /// The beach slope and foam placement the blocks were last placed for
+-    /// (NaN: not yet); a change places them again.
+-    placed: [f32; 3],
++    foam_reach: F32Param,
++    foam_lace: F32Param,
++    foam_fresh: F32Param,
++    foam_tone: F32Param,
++    fog_floor: F32Param,
++    fog_height: F32Param,
++    sand: F32Param,
++    /// The beach slope, foam placement and link, and the fog the blocks were
++    /// last placed for (NaN: not yet); a change places them again.
++    placed: [f32; 9],
+     /// Frames to wait before placing, so every module has registered its
+     /// params.
+     wait: u32,
+@@ -115,16 +131,23 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+         view,
+         pitch: knob(kit, "pitch", PITCH, -20.0, 89.0, "How far the reference view looks down (degrees)")?,
+         fov_h: knob(kit, "fov_h", FOV_H, 20.0, 120.0, "The reference view's horizontal field of view (degrees)")?,
+-        sun_az: knob(kit, "sun_az", 28.0, -180.0, 180.0, "The sun's bearing from the way the player faces (degrees; positive: to the right)")?,
+-        sun_el: knob(kit, "sun_el", 24.0, 2.0, 89.0, "The sun's elevation (degrees; mid-morning)")?,
++        sun_az: knob(kit, "sun_az", SUN_AZ, -180.0, 180.0, "The sun's bearing from the way the player faces (degrees; positive: to the right)")?,
++        sun_el: knob(kit, "sun_el", SUN_EL, 2.0, 89.0, "The sun's elevation (degrees; mid-morning)")?,
+         sun: knob(kit, "sun", 3.0, 0.0, 20.0, "The sun's strength")?,
+-        exposure: knob(kit, "exposure", 0.62, 0.05, 4.0, "The picture's exposure")?,
++        exposure: knob(kit, "exposure", EXPOSURE, 0.05, 4.0, "The picture's exposure")?,
+         time: knob(kit, "time_s", TIME_S, 0.0, 600.0, "The moment the waves stand still at (s)")?,
+         slope: knob(kit, "slope", oceans::SLOPE, 0.005, 0.3, "The beach's rise per metre under the water's edge")?,
+-        foam_front: knob(kit, "foam_front", oceans::FOAM_FRONT, -40.0, 10.0, "The foam sheet's front (its froth, facing the land) from the waterline (m; negative: out over the shallows)")?,
++        foam_front: knob(kit, "foam_front", oceans::FOAM_FRONT, -40.0, 10.0, "The foam sheet's front (facing the land) from the waterline (m; negative: out over the shallows)")?,
+         foam_sink: knob(kit, "foam_sink", oceans::FOAM_SINK, -1.0, 0.5, "The foam sheet's base from the bed it lies on (m)")?,
+         floor_depth: knob(kit, "floor_depth", FLOOR_DEPTH, 0.5, 50.0, "The open sea's level floor under the water (m)")?,
+-        placed: [f32::NAN; 3],
++        foam_reach: knob(kit, "foam_reach", oceans::FOAM_REACH, 6.0, 190.0, "How far out the foam sheet's lace reaches (m)")?,
++        foam_lace: knob(kit, "foam_lace", oceans::FOAM_LACE, 0.0, 2.0, "The foam sheet's lace width (0 to 2)")?,
++        foam_fresh: knob(kit, "foam_fresh", oceans::FOAM_FRESH, 0.0, 2.0, "The foam sheet's fresh froth along its front (0 to 2)")?,
++        foam_tone: knob(kit, "foam_tone", 1.0, 0.1, 3.0, "The foam sheet's water (the wet bed's tone) against Oceans' own (1)")?,
++        fog_floor: knob(kit, "fog_floor", oceans::FOG_FLOOR, -400.0, 0.0, "Where the distance fog's floor lies under the water (m): the deeper, the thinner the haze over the sea")?,
++        fog_height: knob(kit, "fog_height", oceans::FOG_HEIGHT, 0.5, 200.0, "How deep the distance fog's layer is (m: it thins by e every this much over its floor)")?,
++        sand: knob(kit, "sand", 1.0, 0.1, 3.0, "The staging sand's tone against Oceans' own dry sand (1)")?,
++        placed: [f32::NAN; 9],
+         wait: 3,
+         lit_for: [f32::NAN; 5],
+     };
+@@ -173,7 +196,7 @@ fn edge(slope: f32) -> Edge {
+ 
+ /// Assemble Oceans from its blocks, set every block's folded recipe and the
+ /// links' own params, and place the parts.
+-fn place(world: &mut World, slope: f32, foam: [f32; 2]) {
++fn place(world: &mut World, slope: f32, foam: [f32; 2], link: [f32; 4], fog: [f32; 2]) {
+     let style = world.try_res::<ProcScene>().map(|s| s.style.clone()).unwrap_or_default();
+     let mut problems: Vec<String> = Vec::new();
+     let a = {
+@@ -186,12 +209,14 @@ fn place(world: &mut World, slope: f32, foam: [f32; 2]) {
+     {
+         let mut reg = world.res_mut::<ParamRegistry>();
+         problems.extend(linked::apply_recipes(&mut reg, &a, &style));
+-        for (n, v) in e.sea_params(SEA_CENTRE).into_iter().chain(oceans::sea_edge()).chain(oceans::foam_link()) {
++        let water = oceans::FOAM_WATER.map(|c| (c * link[3]).min(1.0));
++        for (n, v) in e.sea_params(SEA_CENTRE).into_iter().chain(oceans::sea_edge()).chain(oceans::foam_link_with(link[0], link[2], link[1], water)) {
+             set(&mut reg, n, v);
+         }
+         for (n, x) in oceans::FOG {
+             set(&mut reg, n, ParamValue::F32(x));
+         }
++        set(&mut reg, oceans::FOG_HEIGHT_PARAM, ParamValue::F32(fog[1]));
+     }
+     if let Some(mut log) = world.try_res_mut::<evani_core::overlay::ErrorLog>() {
+         for line in &problems {
+@@ -202,12 +227,16 @@ fn place(world: &mut World, slope: f32, foam: [f32; 2]) {
+         s.clear();
+         for p in &a.parts {
+             if *p == FOAM {
+-                let (at, yaw, tilt) = e.foam([0.0, 0.0], foam[0], oceans::FOAM_SIZE, foam[1]);
++                // On the bed under the shallows, taking its slope.
++                let (at, yaw, normal) = e.foam([0.0, 0.0], foam[0], oceans::FOAM_SIZE, foam[1]);
+                 let k = s.place(p, at);
+                 if let Some(pl) = s.placements.get_mut(k) {
+                     pl.yaw = yaw;
+-                    pl.tilt = tilt;
++                    pl.normal = normal;
+                 }
++            } else if *p == FOG {
++                // Its floor under the water (`oceans::FOG_FLOOR`).
++                s.place(p, [0.0, fog[0], 0.0]);
+             } else {
+                 s.place(p, [0.0; 3]);
+             }
+@@ -217,7 +246,7 @@ fn place(world: &mut World, slope: f32, foam: [f32; 2]) {
+ 
+ pub fn draw(world: &mut World) {
+     let mut g = *world.res::<Oceans>();
+-    let (view, pitch, fov_h, sun_az, sun_el, sun, exposure, time, slope, foam, floor_depth) = {
++    let (view, pitch, fov_h, sun_az, sun_el, sun, exposure, time, slope, foam, floor_depth, link, fog, sand) = {
+         let reg = world.res::<ParamRegistry>();
+         (
+             reg.f32(g.view).round().clamp(0.0, 2.0),
+@@ -231,6 +260,9 @@ pub fn draw(world: &mut World) {
+             reg.f32(g.slope),
+             [reg.f32(g.foam_front), reg.f32(g.foam_sink)],
+             reg.f32(g.floor_depth),
++            [reg.f32(g.foam_reach), reg.f32(g.foam_lace), reg.f32(g.foam_fresh), reg.f32(g.foam_tone)],
++            [reg.f32(g.fog_floor), reg.f32(g.fog_height)],
++            reg.f32(g.sand),
+         )
+     };
+     let lit = [sun_az, sun_el, sun, exposure, view];
+@@ -272,9 +304,12 @@ pub fn draw(world: &mut World) {
+     }
+     if g.wait > 0 {
+         g.wait -= 1;
+-    } else if [slope, foam[0], foam[1]] != g.placed {
+-        place(world, slope, foam);
+-        g.placed = [slope, foam[0], foam[1]];
++    } else {
++        let want = [slope, foam[0], foam[1], link[0], link[1], link[2], link[3], fog[0], fog[1]];
++        if want != g.placed {
++            place(world, slope, foam, link, fog);
++            g.placed = want;
++        }
+     }
+     *world.res_mut::<Oceans>() = g;
+     // The sea: open water with its edge, standing still at its moment.
+@@ -314,8 +349,7 @@ pub fn draw(world: &mut World) {
+     f.rotation = e.bed_rotation();
+     f.scale = [1200.0, 1.0, 1200.0];
+     f.material = bed;
+-    // (Its plain, matte sand tone, the foam sheet's water's too.)
+-    let bed_c = oceans::BED;
++    let bed_c = oceans::BED.map(|c| (c * sand).min(1.0));
+     f.color = [bed_c[0], bed_c[1], bed_c[2], 1.0];
+     rw.draw_mesh(f);
+     // The open sea's floor, level, out past the horizon.

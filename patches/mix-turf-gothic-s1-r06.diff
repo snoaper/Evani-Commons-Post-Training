@@ -1,0 +1,456 @@
+diff --git a/crates/evani-procedural-lib/src/turf.rs b/crates/evani-procedural-lib/src/turf.rs
+index 6494127687421c65291956e7d3a542964adbdaca..ecf33e4835416bdfc52beac165612f76dfda83b3 100644
+--- a/crates/evani-procedural-lib/src/turf.rs
++++ b/crates/evani-procedural-lib/src/turf.rs
+@@ -170,7 +170,7 @@ pub mod voxel {
+             (soil::voxel::TONES.get(t).copied().unwrap_or([60, 45, 40]), if t < 10 { top } else { tint })
+         };
+         let lin = [0, 1, 2].map(|i| (srgb_to_linear(c[i]) * k[i].max(0.0)).min(0.9));
+-        let mut s = presets::WALL_PAINT_MATTE.seed(SEED.wrapping_add(t as u32));
++        let mut s = presets::WALL_PAINT_MATTE.seed(evani_procedural::seed::shifted(SEED).wrapping_add(t as u32));
+         for i in 0..3 {
+             s = s.set_colour(i, lin);
+         }
+@@ -183,7 +183,7 @@ pub mod voxel {
+     /// face, `side` which face (0 the top, 1 to 4 the cut sides).
+     fn tone(a: i32, b: i32, side: u32) -> usize {
+         let (u, v) = (a as f32, b as f32);
+-        let s = SEED ^ (side * 0x101);
++        let s = evani_procedural::seed::shifted(SEED) ^ (side * 0x101);
+         let patch = noise::value2(u / 3.0 + 1.3, v / 3.0 - 2.1, s ^ 0x10a1) * 0.6 + noise::value2(u / 8.0 - 4.7, v / 8.0 + 0.9, s ^ 0x20b2) * 0.4;
+         let r = hash3(a, b, side as i32, s ^ 0x30c3);
+         // The cut's cubes differ more, one from the next, than the top's.
+@@ -395,7 +395,7 @@ pub mod voxel {
+     pub fn tufts(reach: f32) -> Vec<Instance> {
+         let side = SIDE * FIELD;
+         let ground = geo::height_grid([side, side], (CELLS as f32 * FIELD) as u32, |_, _| 0.0);
+-        let opts = Options { seed: SCATTER_SEED, water_level: None, max_instances: 4096 };
++        let opts = Options { seed: evani_procedural::seed::shifted(SCATTER_SEED), water_level: None, max_instances: 4096 };
+         let a = assemble(&crate::blocks_table::GRAPH, super::MIX, Output::Mesh(ground), &mut |_| None, &opts);
+         let edge = SIDE * 0.5 + reach.max(0.0);
+         a.instances.into_iter().filter(|i| i.block == super::GRASS && i.position[0].abs() < edge && i.position[2].abs() < edge).collect()
+@@ -485,8 +485,8 @@ pub mod voxel {
+         let mut places: Vec<([f32; 2], f32, u32)> = Vec::new();
+         for b in 0..K {
+             for a in 0..K {
+-                let jx = hash3(a, b, 11, SCATTER_SEED) - 0.5;
+-                let jz = hash3(a, b, 12, SCATTER_SEED) - 0.5;
++                let jx = hash3(a, b, 11, evani_procedural::seed::shifted(SCATTER_SEED)) - 0.5;
++                let jz = hash3(a, b, 12, evani_procedural::seed::shifted(SCATTER_SEED)) - 0.5;
+                 let x = -SIDE * 0.5 + margin + (a as f32 + 0.5 + jx * 0.9) / K as f32 * span;
+                 let z = -SIDE * 0.5 + margin + (b as f32 + 0.5 + jz * 0.9) / K as f32 * span;
+                 places.push(([x, z], thickness(x, z, tufts, r) + 1.5 * swell_at(x, z, lay) / high, (b * K + a) as u32));
+@@ -498,11 +498,11 @@ pub mod voxel {
+             if out.len() >= count {
+                 break;
+             }
+-            let len = size * 0.5 * (0.55 + 0.75 * hash3(id as i32, 0, 21, SCATTER_SEED));
+-            let wide = len * (0.25 + 0.2 * hash3(id as i32, 1, 21, SCATTER_SEED));
++            let len = size * 0.5 * (0.55 + 0.75 * hash3(id as i32, 0, 21, evani_procedural::seed::shifted(SCATTER_SEED)));
++            let wide = len * (0.25 + 0.2 * hash3(id as i32, 1, 21, evani_procedural::seed::shifted(SCATTER_SEED)));
+             // Along, across, or one of the diagonals, a little off true.
+-            let way = (hash3(id as i32, 2, 21, SCATTER_SEED) * 4.0).floor().min(3.0);
+-            let angle = way * std::f32::consts::FRAC_PI_4 + (hash3(id as i32, 3, 21, SCATTER_SEED) - 0.5) * 0.4;
++            let way = (hash3(id as i32, 2, 21, evani_procedural::seed::shifted(SCATTER_SEED)) * 4.0).floor().min(3.0);
++            let angle = way * std::f32::consts::FRAC_PI_4 + (hash3(id as i32, 3, 21, evani_procedural::seed::shifted(SCATTER_SEED)) - 0.5) * 0.4;
+             let clear = out.iter().all(|s| ((s.centre[0] - c[0]).powi(2) + (s.centre[1] - c[1]).powi(2)).sqrt() >= (s.half[0] + len) * 0.75);
+             if clear {
+                 out.push(Spot { centre: c, half: [len, wide], angle, id });
+@@ -581,10 +581,10 @@ pub mod voxel {
+             if w < 0.0 {
+                 // Worn soil: a few cubes raised or sunk half a cube, a few
+                 // specks of moss.
+-                let h = hash3(i as i32, j as i32, 31, SCATTER_SEED);
++                let h = hash3(i as i32, j as i32, 31, evani_procedural::seed::shifted(SCATTER_SEED));
+                 let relief = if rim { 0 } else if h < 0.13 { 1 } else if h < 0.22 { -1 } else { 0 };
+                 g.rise[k] = swell + relief;
+-                g.moss[k] = relief >= 0 && hash3(i as i32, j as i32, 32, SCATTER_SEED) < 0.08;
++                g.moss[k] = relief >= 0 && hash3(i as i32, j as i32, 32, evani_procedural::seed::shifted(SCATTER_SEED)) < 0.08;
+                 continue;
+             }
+             g.rise[k] = swell;
+@@ -654,11 +654,11 @@ pub mod voxel {
+                 }
+                 // Runs along the rim, side by side.
+                 let (along, side) = if ci != i { (j, if i < 0 { 0 } else { 1 }) } else { (i, if j < 0 { 2 } else { 3 }) };
+-                let run = noise::value2(along as f32 * 0.3 + side as f32 * 7.7, side as f32 * 3.1, 0x7475_7264) * 0.8 + hash3(along, side, 41, SCATTER_SEED) * 0.2;
++                let run = noise::value2(along as f32 * 0.3 + side as f32 * 7.7, side as f32 * 3.1, 0x7475_7264) * 0.8 + hash3(along, side, 41, evani_procedural::seed::shifted(SCATTER_SEED)) * 0.2;
+                 if run > lay.drape.clamp(0.0, 1.0) {
+                     return BURY;
+                 }
+-                let drop = if hash3(along, side, 42, SCATTER_SEED) < 0.2 { 2.0 } else { 1.0 };
++                let drop = if hash3(along, side, 42, evani_procedural::seed::shifted(SCATTER_SEED)) < 0.2 { 2.0 } else { 1.0 };
+                 top - drop * CUBE
+             })
+             .collect();
+@@ -780,7 +780,7 @@ pub mod photoreal {
+         let patch = side.max(0.1);
+         let side = patch * FIELD;
+         let ground = geo::height_grid([side, side], 32, |_, _| 0.0);
+-        let opts = Options { seed: SCATTER_SEED, water_level: None, max_instances: 4096 };
++        let opts = Options { seed: evani_procedural::seed::shifted(SCATTER_SEED), water_level: None, max_instances: 4096 };
+         let a = assemble(&crate::blocks_table::GRAPH, super::MIX, Output::Mesh(ground), &mut |_| None, &opts);
+         let edge = patch * 0.5 + reach.max(0.0);
+         a.instances.into_iter().filter(|i| i.block == super::GRASS && i.position[0].abs() < edge && i.position[2].abs() < edge).collect()
+@@ -808,12 +808,12 @@ pub mod photoreal {
+         }
+         // Worn openings: where the copies' sward is thin, in patches about
+         // `patch` across, their edges ragged at a few centimetres.
+-        let swell = 0.75 + 0.5 * noise::value2(x * 0.9 + 3.1, z * 0.9 - 1.7, SEED);
++        let swell = 0.75 + 0.5 * noise::value2(x * 0.9 + 3.1, z * 0.9 - 1.7, evani_procedural::seed::shifted(SEED));
+         let thick = (field * swell / 1.5).clamp(0.0, 1.0);
+         let fr = 1.0 / lay.patch.max(0.05);
+-        let worn = noise::value2(x * fr - 5.3, z * fr + 2.9, SEED ^ 1) * 0.72
+-            + noise::value2(x * fr * 2.7 + 1.3, z * fr * 2.7 - 7.1, SEED ^ 2) * 0.2
+-            + noise::value2(x * 28.0, z * 28.0, SEED ^ 3) * 0.08;
++        let worn = noise::value2(x * fr - 5.3, z * fr + 2.9, evani_procedural::seed::shifted(SEED) ^ 1) * 0.72
++            + noise::value2(x * fr * 2.7 + 1.3, z * fr * 2.7 - 7.1, evani_procedural::seed::shifted(SEED) ^ 2) * 0.2
++            + noise::value2(x * 28.0, z * 28.0, evani_procedural::seed::shifted(SEED) ^ 3) * 0.08;
+         // Where no copy reaches the sward is thinnest and wears most easily,
+         // but it still only opens in the worn patches (never a straight bare
+         // strip along the cut where the copies happened to fall short).
+@@ -821,9 +821,9 @@ pub mod photoreal {
+         let bare = noise::smoothstep(open - 0.035, open + 0.035, worn);
+         // The ground: low swells over the patch, the sward's hummocks, and a
+         // worn patch a little lower with a crumbled floor.
+-        let swells = lay.swell * noise::fbm(x * 1.3 + 0.7, z * 1.3 - 2.2, SEED ^ 4, 3, 2.0, 0.5);
++        let swells = lay.swell * noise::fbm(x * 1.3 + 0.7, z * 1.3 - 2.2, evani_procedural::seed::shifted(SEED) ^ 4, 3, 2.0, 0.5);
+         let mound = lay.mound * hump.min(1.2) / 1.2;
+-        let crumbs = 0.0025 * noise::fbm(x * 22.0, z * 22.0, SEED ^ 5, 2, 2.1, 0.5);
++        let crumbs = 0.0025 * noise::fbm(x * 22.0, z * 22.0, evani_procedural::seed::shifted(SEED) ^ 5, 2, 2.1, 0.5);
+         let top = lay.depth + swells + (1.0 - bare) * mound - bare * (lay.hollow - crumbs);
+         (bare, top.max(0.008))
+     }
+@@ -898,7 +898,7 @@ pub mod photoreal {
+                     let t = r as f32 / ROWS as f32;
+                     let y = y0 * (1.0 - t);
+                     // The top row stays on the top's edge; the rest crumble.
+-                    let push = if r == 0 { 0.0 } else { 0.003 * noise::fbm(x * 31.0 + z * 31.0, y * 90.0, SEED ^ 6, 2, 2.0, 0.5) };
++                    let push = if r == 0 { 0.0 } else { 0.003 * noise::fbm(x * 31.0 + z * 31.0, y * 90.0, evani_procedural::seed::shifted(SEED) ^ 6, 2, 2.0, 0.5) };
+                     s.vertex([x + out[0] * push, y, z + out[2] * push], *out);
+                 }
+             }
+@@ -1018,10 +1018,11 @@ pub mod gothic {
+     /// only where the soil is worn bare).
+     pub const CLOD_GRID: usize = 22;
+     /// A stone's half size across (m): from this to half again as big.
+-    pub const CLOD: f32 = 0.017;
+-    /// How far in from the cut the grass stops (m): only a sliver, so the
+-    /// sward runs right to the cut and its rim tufts sit on the edge.
+-    pub const RIM: f32 = 0.004;
++    pub const CLOD: f32 = 0.022;
++    /// How far in from the cut the grass stops (m): a couple of centimetres,
++    /// so the long combed blades lie over the lip without hanging down the
++    /// cut as a fringe.
++    pub const RIM: f32 = 0.02;
+     /// The comb: the heading the sward is laid towards (degrees, 0 = +x, 90 =
+     /// +z; the grass's `wind.direction`), from the patch's back left corner
+     /// to its front right one as the reference view sees it.
+@@ -1030,16 +1031,17 @@ pub mod gothic {
+     /// over the patch.
+     pub const WAVE: f32 = 0.42;
+     /// The worn bare patches, as the reference lays them, scattered
+-    /// unevenly (never in rows) and of uneven sizes: each its centre (m
++    /// unevenly (no two in a line across the comb) and two to three times
++    /// apart in size: each its centre (m
+     /// along the comb, and towards the patch's back corner) and its half
+     /// length along the comb and half width across it (m).
+     pub const PATCHES: [[f32; 4]; 6] = [
+-        [0.22, 0.56, 0.17, 0.08],
+-        [-0.42, 0.3, 0.24, 0.1],
+-        [-0.64, -0.2, 0.14, 0.085],
+-        [-0.08, -0.02, 0.12, 0.065],
+-        [0.02, -0.56, 0.22, 0.09],
+-        [0.56, -0.1, 0.19, 0.11],
++        [0.3, 0.5, 0.12, 0.06],
++        [-0.45, 0.38, 0.26, 0.12],
++        [-0.15, 0.05, 0.1, 0.05],
++        [0.42, -0.08, 0.22, 0.1],
++        [-0.55, -0.32, 0.15, 0.07],
++        [0.1, -0.5, 0.24, 0.11],
+     ];
+ 
+     /// The Gothic laying (round 3): a smaller, thicker slab than the
+@@ -1072,7 +1074,7 @@ pub mod gothic {
+     /// curving and of uneven width.
+     pub fn roll(x: f32, z: f32) -> f32 {
+         use evani_procedural::noise::fbm;
+-        let seed = photoreal::SEED;
++        let seed = evani_procedural::seed::shifted(photoreal::SEED);
+         let (u, v) = comb_axes(x, z);
+         let warp = 2.8 * fbm(u * 1.3 + 2.3, v * 0.9 - 0.4, seed ^ 11, 2, 2.0, 0.5);
+         // The spacing stretches and shrinks along the patch: some swaths
+@@ -1087,7 +1089,7 @@ pub mod gothic {
+     /// couple of centimetres.
+     pub fn patch_distance(x: f32, z: f32, lay: Lay) -> f32 {
+         use evani_procedural::noise::value2;
+-        let seed = photoreal::SEED;
++        let seed = evani_procedural::seed::shifted(photoreal::SEED);
+         let (u, v) = comb_axes(x, z);
+         let size = lay.wear.clamp(0.0, 2.0);
+         let mut near = f32::MAX;
+@@ -1114,7 +1116,7 @@ pub mod gothic {
+     pub fn at(x: f32, z: f32, lay: Lay) -> (f32, f32) {
+         use evani_procedural::noise::{fbm, smoothstep};
+         let bare = 1.0 - smoothstep(0.9, 1.0, patch_distance(x, z, lay));
+-        let crumbs = 0.002 * fbm(x * 22.0, z * 22.0, photoreal::SEED ^ 5, 2, 2.1, 0.5);
++        let crumbs = 0.002 * fbm(x * 22.0, z * 22.0, evani_procedural::seed::shifted(photoreal::SEED) ^ 5, 2, 2.1, 0.5);
+         let top = lay.depth + lay.swell * roll(x, z) - bare * (lay.hollow - crumbs);
+         (bare, top.max(0.008))
+     }
+@@ -1129,9 +1131,9 @@ pub mod gothic {
+     /// The bare soil's tone (linear): a dark grey loam, about as dark as
+     /// the sward's shade, as the reference's worn patches are.
+     pub const LOAM: [f32; 3] = [0.048, 0.048, 0.055];
+-    /// The flat stones' paint (linear): a mid grey a little lighter than the
+-    /// soil, as the reference's small flat stones are.
+-    pub const STONE: [f32; 3] = [0.1, 0.102, 0.112];
++    /// The flat stones' paint (linear): a pale mid grey well lighter than
++    /// the soil, so a stone's lit top reads as the reference's pale face.
++    pub const STONE: [f32; 3] = [0.12, 0.124, 0.138];
+ 
+     /// The soil laid: the slab's top in the Gothic loam's body (matte, no
+     /// speckle), its cut sides in the loam's damp tone with a fine crumb of
+@@ -1139,7 +1141,7 @@ pub mod gothic {
+     /// stones on the worn patches.
+     pub fn soil(lay: Lay) -> Vec<Part> {
+         let (top, sides) = photoreal::slab_by(lay, |x, z| at(x, z, lay));
+-        let [body, clod, damp, ..] = crate::soil::gothic::surfaces(PAINT_SEED);
++        let [body, clod, damp, ..] = crate::soil::gothic::surfaces(evani_procedural::seed::shifted(PAINT_SEED));
+         let d = damp.colour(0);
+         let cut = damp.set_colour(1, [d[0] * 0.45, d[1] * 0.45, d[2] * 0.5]).set_colour(2, [d[0] * 0.7, d[1] * 0.7, d[2] * 0.75]).scale(0.25);
+         let stone = clod.set_colour(0, STONE).set_colour(1, [STONE[0] * 0.8, STONE[1] * 0.8, STONE[2] * 0.85]).extras(0);
+@@ -1190,7 +1192,7 @@ pub mod gothic {
+     pub fn crest(x: f32, z: f32) -> f32 {
+         // A wide, wavering hand-over: the bands fade into each other and
+         // break up along their length rather than run as even stripes.
+-        let wobble = 0.45 * (evani_procedural::noise::value2(x * 3.5, z * 3.5, photoreal::SEED ^ 18) - 0.5);
++        let wobble = 0.45 * (evani_procedural::noise::value2(x * 3.5, z * 3.5, evani_procedural::seed::shifted(photoreal::SEED) ^ 18) - 0.5);
+         evani_procedural::noise::smoothstep(-0.35, 0.75, roll(x, z) + wobble)
+     }
+ 
+@@ -1219,9 +1221,9 @@ pub mod gothic {
+                 Layer::Crest => crest(x, z) > 0.45,
+                 Layer::Tufts => {
+                     let d = patch_distance(x, z, lay);
+-                    let ring = (0.95..1.15).contains(&d) && value2(x * 16.0, z * 16.0, photoreal::SEED ^ 16) > 0.5;
++                    let ring = (0.95..1.15).contains(&d) && value2(x * 16.0, z * 16.0, evani_procedural::seed::shifted(photoreal::SEED) ^ 16) > 0.5;
+                     let edge = side * 0.5 - x.abs().max(z.abs());
+-                    let rim = edge < 0.05 && value2(x * 9.0, z * 9.0, photoreal::SEED ^ 17) > 0.72;
++                    let rim = edge < 0.08 && value2(x * 9.0, z * 9.0, evani_procedural::seed::shifted(photoreal::SEED) ^ 17) > 0.6;
+                     ring || rim
+                 }
+             };
+@@ -1244,12 +1246,12 @@ pub mod gothic {
+         let base: Vec<(String, ParamValue)> =
+             grass_recipe().into_iter().filter_map(|(name, v)| name.strip_prefix(lawn).map(|f| (f.to_string(), v))).collect();
+         let crest: [(&str, ParamValue); 12] = [
+-            ("height", F32(0.08)),
+-            ("lean", F32(1.15)),
+-            ("curl", F32(0.7)),
+-            ("root", Color([0.085, 0.094, 0.118])),
+-            ("tip", Color([0.32, 0.345, 0.41])),
+-            ("dry", Color([0.28, 0.3, 0.355])),
++            ("height", F32(0.12)),
++            ("lean", F32(1.45)),
++            ("curl", F32(1.0)),
++            ("root", Color([0.11, 0.12, 0.15])),
++            ("tip", Color([0.36, 0.385, 0.47])),
++            ("dry", Color([0.31, 0.33, 0.4])),
+             ("patch_light", F32(0.35)),
+             ("clump_tone", F32(0.35)),
+             ("root_dark", F32(0.3)),
+@@ -1258,13 +1260,13 @@ pub mod gothic {
+             ("uneven", F32(0.5)),
+         ];
+         let tufts: [(&str, ParamValue); 14] = [
+-            ("height", F32(0.12)),
++            ("height", F32(0.18)),
+             ("height_var", F32(0.2)),
+-            ("width", F32(0.016)),
+-            ("density", F32(2600.0)),
+-            ("lean", F32(0.6)),
+-            ("curl", F32(1.9)),
+-            ("droop", F32(0.6)),
++            ("width", F32(0.008)),
++            ("density", F32(3000.0)),
++            ("lean", F32(0.5)),
++            ("curl", F32(1.6)),
++            ("droop", F32(0.9)),
+             ("tuft", F32(1.0)),
+             ("clump", F32(1.0)),
+             ("root", Color([0.05, 0.056, 0.072])),
+@@ -1273,7 +1275,7 @@ pub mod gothic {
+             ("patch_light", F32(0.3)),
+             ("uneven", F32(0.2)),
+         ];
+-        let trough: [(&str, ParamValue); 2] = [("root", Color([0.06, 0.067, 0.088])), ("tip", Color([0.24, 0.255, 0.31]))];
++        let trough: [(&str, ParamValue); 2] = [("root", Color([0.09, 0.1, 0.13])), ("tip", Color([0.24, 0.255, 0.31]))];
+         let extras = [("flat", F32(0.0)), ("ear_length", F32(0.0)), ("ear_width", F32(0.0)), ("mixed", F32(0.0))];
+         let mut out = Vec::new();
+         for (kind, own) in [("mud", &crest[..]), ("meadow", &tufts[..]), ("lawn", &trough[..])] {
+@@ -1314,8 +1316,8 @@ pub mod gothic {
+                 continue;
+             }
+             for m in 0..1 {
+-                let du = (hash3(k, m, 1, CLOD_SEED) - 0.5) * 1.2 * a;
+-                let dv = (hash3(k, m, 2, CLOD_SEED) - 0.5) * 0.7 * w;
++                let du = (hash3(k, m, 1, evani_procedural::seed::shifted(CLOD_SEED)) - 0.5) * 1.2 * a;
++                let dv = (hash3(k, m, 2, evani_procedural::seed::shifted(CLOD_SEED)) - 0.5) * 0.7 * w;
+                 let (x, z) = plan_of(p[0] + du, p[1] + dv);
+                 let (bare, top) = at(x, z, lay);
+                 if bare < 0.9 {
+@@ -1323,29 +1325,65 @@ pub mod gothic {
+                 }
+                 // A flat, squarish stone: nearly as deep as wide, a third as
+                 // thick, lying almost level.
+-                let sz = CLOD * (1.0 + 0.5 * hash3(k, m, 3, CLOD_SEED));
+-                let dims = [sz, sz * (0.35 + 0.1 * hash3(k, m, 4, CLOD_SEED)), sz * (0.85 + 0.15 * hash3(k, m, 5, CLOD_SEED))];
+-                let turn = hash3(k, m, 6, CLOD_SEED) * std::f32::consts::TAU;
+-                let tip = (hash3(k, m, 7, CLOD_SEED) - 0.5) * 0.12;
++                let sz = CLOD * (1.0 + 0.5 * hash3(k, m, 3, evani_procedural::seed::shifted(CLOD_SEED)));
++                let dims = [sz, sz * (0.35 + 0.1 * hash3(k, m, 4, evani_procedural::seed::shifted(CLOD_SEED))), sz * (0.85 + 0.15 * hash3(k, m, 5, evani_procedural::seed::shifted(CLOD_SEED)))];
++                let turn = hash3(k, m, 6, evani_procedural::seed::shifted(CLOD_SEED)) * std::f32::consts::TAU;
++                let tip = (hash3(k, m, 7, evani_procedural::seed::shifted(CLOD_SEED)) - 0.5) * 0.12;
+                 block(&mut b, [x, top + dims[1] * 0.4, z], dims, turn, tip);
+             }
+-            // A few pebbles strewn round them, a third of their size.
++            // Five to ten rounded pebbles strewn round them, about a
++            // quarter of their size.
+             for m in 10..22 {
+-                let du = (hash3(k, m, 1, CLOD_SEED) - 0.5) * 1.5 * a;
+-                let dv = (hash3(k, m, 2, CLOD_SEED) - 0.5) * 1.1 * w;
++                let du = (hash3(k, m, 1, evani_procedural::seed::shifted(CLOD_SEED)) - 0.5) * 1.5 * a;
++                let dv = (hash3(k, m, 2, evani_procedural::seed::shifted(CLOD_SEED)) - 0.5) * 1.1 * w;
+                 let (x, z) = plan_of(p[0] + du, p[1] + dv);
+                 let (bare, top) = at(x, z, lay);
+                 if bare < 0.9 {
+                     continue;
+                 }
+-                let sz = CLOD * (0.28 + 0.15 * hash3(k, m, 3, CLOD_SEED));
+-                let dims = [sz, sz * 0.5, sz * (0.7 + 0.3 * hash3(k, m, 5, CLOD_SEED))];
+-                block(&mut b, [x, top + dims[1] * 0.3, z], dims, hash3(k, m, 6, CLOD_SEED) * std::f32::consts::TAU, 0.0);
++                let sz = CLOD * (0.2 + 0.12 * hash3(k, m, 3, evani_procedural::seed::shifted(CLOD_SEED)));
++                let dims = [sz, sz * 0.6, sz * (0.7 + 0.3 * hash3(k, m, 5, evani_procedural::seed::shifted(CLOD_SEED)))];
++                pebble(&mut b, [x, top, z], dims, hash3(k, m, 6, evani_procedural::seed::shifted(CLOD_SEED)) * std::f32::consts::TAU);
+             }
+         }
+         b.finish()
+     }
+ 
++    /// One rounded pebble of half sizes `w` lying on `c` (its foot sunk
++    /// into the soil), turned `turn` about up: a low hexagonal dome over a
++    /// buried point, twelve triangles, each facet its own normal.
++    fn pebble(b: &mut MeshBuilder, c: [f32; 3], w: [f32; 3], turn: f32) {
++        let sub = |a: [f32; 3], o: [f32; 3]| [a[0] - o[0], a[1] - o[1], a[2] - o[2]];
++        let cross = |u: [f32; 3], v: [f32; 3]| [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
++        let ring: Vec<[f32; 3]> = (0..6)
++            .map(|i| {
++                let a = turn + i as f32 * std::f32::consts::TAU / 6.0;
++                [c[0] + a.cos() * w[0], c[1] + w[1] * 0.35, c[2] + a.sin() * w[2]]
++            })
++            .collect();
++        let top = [c[0], c[1] + w[1], c[2]];
++        let foot = [c[0], c[1] - w[1] * 0.6, c[2]];
++        for i in 0..6 {
++            let (p, q) = (ring[i], ring[(i + 1) % 6]);
++            for apex in [top, foot] {
++                let mid = [(apex[0] + p[0] + q[0]) / 3.0, (apex[1] + p[1] + q[1]) / 3.0, (apex[2] + p[2] + q[2]) / 3.0];
++                let out = sub(mid, [c[0], c[1] + w[1] * 0.2, c[2]]);
++                let f = cross(sub(p, apex), sub(q, apex));
++                let flip = f[0] * out[0] + f[1] * out[1] + f[2] * out[2] < 0.0;
++                let n = if flip { [-f[0], -f[1], -f[2]] } else { f };
++                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
++                let n = [n[0] / l, n[1] / l, n[2] / l];
++                let (ia, ip, iq) = (b.vertex(apex, n), b.vertex(p, n), b.vertex(q, n));
++                // Counter-clockwise seen from outside.
++                if flip {
++                    b.tri(ia, iq, ip);
++                } else {
++                    b.tri(ia, ip, iq);
++                }
++            }
++        }
++    }
++
+     /// One flat-faced box of half sizes `w` about `c`, tipped `tip` about its
+     /// own x and turned `turn` about up, each face its own four corners.
+     fn block(b: &mut MeshBuilder, c: [f32; 3], w: [f32; 3], turn: f32, tip: f32) {
+@@ -1382,9 +1420,11 @@ pub mod gothic {
+ 
+     /// The short grass's own Gothic recipe (column 182, folded) laid on the
+     /// turf: every name the part sets, its opaque ink and wash shading kept,
+-    /// laid as the reference draws a turf (round 3): the leaves shorter,
+-    /// half as wide and lying well over (about 55 degrees) along the comb
+-    /// so they read as swept strokes, not darts; from a near-black blue foot
++    /// laid as the reference draws a turf (round 6): long slender leaves
++    /// (twenty times as long as wide, the curved strokes of stylised
++    /// grass) lying nearly flat (about 83 degrees) and combed hard along
++    /// the comb by a steady breeze, so they read as brush strokes, not
++    /// leaves or darts; from a near-black blue foot
+     /// to a cool silver tip; their light turned most of the way to the
+     /// ground's (`soft`) so the sward takes the light as masses, not blade
+     /// by blade; uneven, in lighter laid-over swaths and darker hollows
+@@ -1395,14 +1435,14 @@ pub mod gothic {
+         use ParamValue::{Color, F32};
+         let turf = |name: &str| -> Option<ParamValue> {
+             Some(match name {
+-                "material.grass.lawn.height" => F32(0.095),
++                "material.grass.lawn.height" => F32(0.12),
+                 "material.grass.lawn.height_var" => F32(0.25),
+-                "material.grass.lawn.width" => F32(0.024),
+-                "material.grass.lawn.density" => F32(650.0),
+-                "material.grass.lawn.lean" => F32(1.05),
+-                "material.grass.lawn.curl" => F32(1.4),
+-                "material.grass.lawn.stiffness" => F32(0.1),
+-                "material.grass.lawn.droop" => F32(0.7),
++                "material.grass.lawn.width" => F32(0.006),
++                "material.grass.lawn.density" => F32(3000.0),
++                "material.grass.lawn.lean" => F32(1.45),
++                "material.grass.lawn.curl" => F32(1.0),
++                "material.grass.lawn.stiffness" => F32(0.0),
++                "material.grass.lawn.droop" => F32(0.6),
+                 "material.grass.lawn.tuft" => F32(0.0),
+                 "material.grass.lawn.variation" => F32(0.1),
+                 "material.grass.lawn.clump" => F32(0.8),
+@@ -1417,7 +1457,7 @@ pub mod gothic {
+                 "material.grass.lawn.lee" => F32(0.3),
+                 "material.grass.lawn.soft" => F32(0.5),
+                 "material.grass.specular" => F32(0.05),
+-                "material.grass.ao" => F32(0.25),
++                "material.grass.ao" => F32(0.1),
+                 "material.grass.soil" => Color([0.035, 0.038, 0.05]),
+                 _ => return None,
+             })
+@@ -1425,9 +1465,9 @@ pub mod gothic {
+         let mut laid: Vec<(&'static str, ParamValue)> =
+             crate::wrapped::short_grass_recipe(STYLE).into_iter().map(|(name, v)| (name, turf(name).unwrap_or(v))).collect();
+         laid.extend([
+-            ("material.grass.wind.strength", F32(1.5)),
++            ("material.grass.wind.strength", F32(3.0)),
+             ("material.grass.wind.direction", F32(COMB)),
+-            ("material.grass.wind.gust", F32(2.4)),
++            ("material.grass.wind.gust", F32(1.0)),
+             ("material.grass.wind.gust_speed", F32(0.2)),
+             ("material.grass.wind.gust_scale", F32(0.8)),
+             ("material.grass.wind.flutter", F32(0.0)),
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs b/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
+index 52b71081c4e88c83952725eb6c189298efb20614..879ea5d383c73890ac3d0aea9c6a0ed907a97dc3 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/turf_gothic.rs
+@@ -53,12 +53,13 @@ const DIST: f32 = 3.95;
+ const AIM: f32 = -0.02;
+ const FOV: f32 = 34.0;
+ /// The key light's heading off the camera's (degrees; negative: from the
+-/// left), elevation, size (degrees), strength, and the even fill.
++/// left), elevation, size (degrees), strength, and the even fill (raised
++/// so the troughs between the crests stay mid grey, as the reference's do).
+ const SUN: f32 = -120.0;
+ const SUN_EL: f32 = 45.0;
+ const SOFT: f32 = 10.0;
+ const LIGHT: f32 = 2.3;
+-const FILL: f32 = 1.0;
++const FILL: f32 = 1.4;
+ const EXPOSURE: f32 = 0.56;
+ /// How much the ambient occlusion darkens the soil round the blades.
+ const AO: f32 = 0.6;

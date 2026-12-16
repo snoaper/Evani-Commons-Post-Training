@@ -1,0 +1,23 @@
+{"id":"mix-stony-scar-photoreal-s1-r02","split":"validation","decision":"refused","reason":"looks more like sand than dry dirt","explicit_comparison":null}
+{"id":"mix-stony-scar-photoreal-s1-r03","split":"validation","decision":"refused","reason":"looks more like sand than dry dirt","explicit_comparison":null}
+{"id":"mix-stony-scar-photoreal-s1-r04","split":"validation","decision":"refused","reason":"still looks more like sand than mud","explicit_comparison":null}
+{"id":"mix-stony-scar-photoreal-s1-r05","split":"validation","decision":"refused","reason":"still looks more like sand than dry mud","explicit_comparison":null}
+{"id":"mix-turf-voxel-s1-r07","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"mix-turf-voxel-s1-r09","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"mix-turf-voxel-s1-r10","split":"train","decision":"refused","reason":"No I think the Live one is better","explicit_comparison":null}
+{"id":"roads-concrete-roads-gothic-s1-r01","split":"train","decision":"refused","reason":"Needs to be closer to the ref","explicit_comparison":null}
+{"id":"roads-concrete-roads-gothic-s1-r02","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"roads-concrete-roads-gothic-s1-r04","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"sky-volumetric-looking-clouds-voxel-s1-r04","split":"train","decision":"refused","reason":"Quality too low","explicit_comparison":null}
+{"id":"terrain-mountain-ranges-photoreal-s1-r01","split":"train","decision":"refused","reason":"Quality too low","explicit_comparison":null}
+{"id":"terrain-mountains-photoreal-s1-r01","split":"train","decision":"refused","reason":"Quality too low","explicit_comparison":null}
+{"id":"trees-hedgerows-photoreal-s1-r06","split":"train","decision":"refused","reason":"The current live version has better shadows in the bush","explicit_comparison":{"preferred":"trees-hedgerows-photoreal-s1-r05","rejected":"trees-hedgerows-photoreal-s1-r06"}}
+{"id":"water-ocean-waves-photoreal-s1-r04","split":"test","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-ocean-waves-photoreal-s1-r05","split":"test","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-ocean-waves-photoreal-s1-r06","split":"test","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-oceans-photoreal-s1-r01","split":"test","decision":"refused","reason":"too low quality","explicit_comparison":null}
+{"id":"water-oceans-photoreal-s1-r02","split":"test","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-wave-foam-photoreal-s1-r01","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-wave-foam-photoreal-s1-r03","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-wave-foam-photoreal-s1-r05","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}
+{"id":"water-wave-foam-photoreal-s1-r13","split":"train","decision":"refused","reason":"not approved","explicit_comparison":null}

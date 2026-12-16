@@ -1,0 +1,1236 @@
+diff --git a/crates/evani-procedural-lib/src/foam.rs b/crates/evani-procedural-lib/src/foam.rs
+index 24d57aed33569cae8e1251bf12ba384a81b4331b..e3cb6c0b09745ba3fa7b1e6f9cb26b2977d9f8ce 100644
+--- a/crates/evani-procedural-lib/src/foam.rs
++++ b/crates/evani-procedural-lib/src/foam.rs
+@@ -2,37 +2,39 @@
+ //! foam a broken wave leaves on the sea, lying on plain, dark, nearly flat
+ //! water. Along the front of the plot a dense band of fresh foam, a net of
+ //! foam walls round packed, rounded cells (holes) of every size, the thicker
+-//! walls full of small bubbles, open water flowing through it in winding
+-//! lanes that join its holes into pools. From about two metres back it
+-//! thins and breaks up, ragged, into thin lace ribbons, then lace along
+-//! curving wave crests, holed and broken; further back only faint, broken
+-//! hairlines are left along the crests, fading out at `reach`.
++//! walls full of small bubbles, mottled white and grey in small puffs. From
++//! about two and a half metres back it breaks up, ragged, in tongues and
++//! bays, into an irregular lace along curving wave crests, greying with
++//! distance and gone by about 10 m; further back only faint, thin, broken
++//! grey lines are left along the crests, fading out at `reach`.
+ //!
+ //! The foam is a film in the water's own surface, no thicker than a sheet of
+ //! paper: no walls standing up, no slab. Its sheet is cut out of a
+ //! thickness field by marching triangles into nine close tones, from a
+ //! grey, see-through film up to a thick, white core, its edges thinning out
+ //! over their last few centimetres; its normals follow a gentle, lumpy
+-//! relief, so the scene's light shades soft highlights and hollows, its
+-//! closed bubbles are little domes, and wet glints catch the light here and
+-//! there. Its outlines and tone edges are placed where its fields really
++//! relief of bubble clusters a few centimetres across, so the scene's light
++//! shades soft highlights and grey hollows, its closed bubbles are little
++//! domes, and wet glints catch the light here and there. Its outlines and tone edges are placed where its fields really
+ //! cross each grid edge (not where a straight line between the grid's
+ //! nodes would), so they follow smooth curves with no stair steps, and its
+ //! edges are ragged at every scale, never long and even. Behind it, from
+ //! about two and a half metres back, a lace web lies along the wave crests:
+-//! cells of foam round rounded holes of water, fraying into loose threads
+-//! at its margins, smaller cells near and bigger far back, keeping clear of
+-//! the patch's own foam. The patch's holes are drawn over the sheet: each
++//! rings of foam round dented holes of water, walls of every width, holes
++//! run together or split, a loose thread here and there at its margins,
++//! smaller cells near and bigger further back, keeping clear of the patch's
++//! own foam; one layer, never water over foam. The patch's holes are drawn
++//! over the sheet, always wholly inside it (at its edge they shrink): each
+ //! the Voronoi cell of a jittered grid inset by half a wall's width (never
+ //! under about three pixels), rounded into a smooth blob
+ //! and gently bent, so the foam left between them is a net of walls, thin
+ //! or thick; in thick foam a cell splits into smaller round ones, in thin
+-//! foam two cells run into one big gap. A hole's rim thins down into it in
+-//! one to three narrow rings, each a lighter tone, their normals tipping
++//! foam two cells run into one big gap. A hole's rim (1 to 2.5 cm) thins
++//! down into it in one to three narrow rings, each a little darker, their
++//! normals tipping
+ //! further into the hole towards their inner edge (the light shades them
+ //! darker towards the water, so the steps blend into a ramp), round the
+ //! open water or, now and then, round a thin grey film over the hole.
+-//! Behind the dense band, thin white lace ribbons wind between open gaps.
+ //!
+ //! The grid follows the view the foam is laid out for (a player standing
+ //! just in front of its front edge, eye 1.6 m over the water, looking back
+@@ -265,6 +267,28 @@ impl Cells {
+     }
+ }
+ 
++/// How far (m) the ray from `c` along `u` runs before it leaves `poly` (a
++/// closed outline round `c`, star-shaped from it: its first crossing).
++fn ray_out(c: [f32; 2], u: [f32; 2], poly: &[[f32; 2]]) -> Option<f32> {
++    let n = poly.len();
++    let mut best: Option<f32> = None;
++    for i in 0..n {
++        let (p, q) = (poly[i], poly[(i + 1) % n]);
++        let e = [q[0] - p[0], q[1] - p[1]];
++        let den = u[0] * e[1] - u[1] * e[0];
++        if den.abs() < 1e-12 {
++            continue;
++        }
++        let w = [p[0] - c[0], p[1] - c[1]];
++        let t = (w[0] * e[1] - w[1] * e[0]) / den;
++        let r = (w[0] * u[1] - w[1] * u[0]) / den;
++        if t > 0.0 && (-1e-6..=1.0 + 1e-6).contains(&r) {
++            best = Some(best.map_or(t, |b: f32| b.min(t)));
++        }
++    }
++    best
++}
++
+ /// Convex `poly` rounded like a bubble (a smooth Voronoi cell): in each
+ /// direction from its middle, the soft minimum of the distances to its
+ /// edges' lines, so its corners round off into a smooth, rounded outline
+@@ -548,65 +572,6 @@ fn draw_hole(
+     }
+ }
+ 
+-/// Draws the polygon round `middle` (a fan of wedges, open water) into `b`,
+-/// `lift` m over the water, only where the foam is (`edge` over zero; its
+-/// value at each corner in `fs`): a corner out past the foam's edge is
+-/// pulled in along its spoke to where the edge crosses it, so the hole's
+-/// outline there runs along the foam's own edge, corner by corner (never in
+-/// long straight cuts). A hole whose middle is past the edge is left out. A
+-/// hole at the foam's edge bites into it this way, never past it over the
+-/// open water.
+-fn fan_pulled(
+-    b: &mut geo::MeshBuilder,
+-    poly: &[[f32; 2]],
+-    fs: &[f32],
+-    middle: [f32; 2],
+-    edge: &dyn Fn(f32, f32) -> f32,
+-    lift: f32,
+-    seed: u32,
+-) {
+-    if edge(middle[0], middle[1]) < 0.0 {
+-        return;
+-    }
+-    let at = |v: [f32; 2]| [v[0], surface(v[0], v[1], seed) + lift, v[1]];
+-    let pts: Vec<[f32; 2]> = poly
+-        .iter()
+-        .zip(fs)
+-        .map(|(v, &f)| {
+-            if f >= 0.0 {
+-                return *v;
+-            }
+-            let p = |t: f32| {
+-                [
+-                    middle[0] + (v[0] - middle[0]) * t,
+-                    middle[1] + (v[1] - middle[1]) * t,
+-                ]
+-            };
+-            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+-            for _ in 0..6 {
+-                let m = 0.5 * (lo + hi);
+-                let q = p(m);
+-                if edge(q[0], q[1]) >= 0.0 {
+-                    lo = m;
+-                } else {
+-                    hi = m;
+-                }
+-            }
+-            p(lo)
+-        })
+-        .collect();
+-    let c = b.vertex(at(middle), normal(middle[0], middle[1], seed));
+-    let vs: Vec<u32> = pts
+-        .iter()
+-        .map(|&v| b.vertex(at(v), normal(v[0], v[1], seed)))
+-        .collect();
+-    let n = pts.len();
+-    for k in 0..n {
+-        let k1 = (k + 1) % n;
+-        up(b, [c, vs[k], vs[k1]], [middle, pts[k], pts[k1]]);
+-    }
+-}
+-
+ /// Small round bubbles of one size in the foam's walls: a bubble about
+ /// every `cell` m (on a jittered grid), each as wide as a share of the way
+ /// to its nearest neighbour and keeping a bridge's width from the holes and
+@@ -793,8 +758,8 @@ fn wobble(c: f32, s: f32, tc: f32, ts: f32) -> f32 {
+ /// The fresh patch at (x, z), `d` m back: about the distance (m) in from its
+ /// edge (negative over open water), and how full of foam it is there (0 at
+ /// its edge, about 1 deep in it). A dense band along the front, thinning
+-/// out, ragged, from about 1.2 + 0.8 `fresh` m back to 1.2 + 2 `fresh` m,
+-/// then thin, lacy streaks trailing behind it out to about 4.5 m.
++/// out, ragged, from about 1.2 + 0.7 `fresh` m back to 1.2 + 1.7 `fresh` m,
++/// gone by about 3.4 m (the lace web lies behind it).
+ fn patch(x: f32, z: f32, d: f32, fresh: f32, seed: u32) -> (f32, f32) {
+     let s = seed;
+     let n = 0.8 * fbm(x * 0.32, z * 1.2, s ^ 0x61, 3) + 0.5 * fbm(x * 1.2, z * 2.2, s ^ 0x62, 2);
+@@ -804,114 +769,31 @@ fn patch(x: f32, z: f32, d: f32, fresh: f32, seed: u32) -> (f32, f32) {
+     // even line.
+     let de = d
+         + 0.45 * fbm(x * 0.7, z * 0.5, s ^ 0x63, 2)
+-        + 0.22 * fbm(x * 2.2, z * 1.6, s ^ 0x60, 2)
+-        + 0.12 * fbm(x * 6.5, z * 4.5, s ^ 0x5f, 2)
+-        + 0.05 * fbm(x * 17.0, z * 12.0, s ^ 0x5e, 1);
+-    let fade = smoothstep(1.2 + 0.8 * fresh, 1.2 + 2.0 * fresh, de);
++        + 0.32 * fbm(x * 2.2, z * 1.6, s ^ 0x60, 2)
++        + 0.18 * fbm(x * 6.5, z * 4.5, s ^ 0x5f, 2)
++        + 0.08 * fbm(x * 17.0, z * 12.0, s ^ 0x5e, 1);
++    let fade = smoothstep(1.2 + 0.7 * fresh, 1.2 + 1.7 * fresh, de);
+     // Along the front a dense band of foam right across, its open gaps
+     // further back.
+     let full = n + 0.68 - 1.35 * fade + 0.6 * (1.0 - smoothstep(1.9, 2.6, de))
+-        - 0.8 * smoothstep(3.3, 4.0, de);
+-    // The streaks: about 30 cm wide along the zero lines of a noise
+-    // stretched across the view, here and there, thinning out by 4.5 m.
+-    // Their lines are bent at every scale down to a few centimetres and
+-    // their edges frayed, so no edge runs straight along the view.
+-    let wx =
+-        x + 0.6 * fbm(x * 0.5, z * 0.5, s ^ 0x66, 2) + 0.2 * fbm(x * 2.0, z * 2.6, s ^ 0x56, 2);
+-    let wz =
+-        z + 0.09 * fbm(x * 1.6, z * 1.6, s ^ 0x57, 2) + 0.035 * fbm(x * 6.0, z * 6.0, s ^ 0x5d, 1);
+-    let line = fbm(wx * 0.22, wz * 1.5, s ^ 0x67, 3).abs();
+-    let here = smoothstep(-0.1, 0.25, fbm(x * 0.35, z * 0.6, s ^ 0x68, 2));
+-    let streak = (0.11 - line) * 3.0 * here - 0.35 * smoothstep(2.8, 4.6, de)
+-        + 0.12 * fbm(x * 2.5, z * 4.0, s ^ 0x69, 2)
+-        + 0.08 * fbm(x * 8.0, z * 9.0, s ^ 0x5c, 1);
+-    let streak = if fresh > 0.0 {
+-        streak - 0.5 * (1.0 - smoothstep(2.0, 2.8, de))
+-    } else {
+-        -1.0
+-    };
+-    let full = full.max(streak).max(web(x, z, d, fresh, seed));
++        - 0.9 * smoothstep(2.8, 3.4, de);
+     (0.8 * full, full)
+ }
+ 
+-/// The lanes of open water winding through the fresh patch (so the water
+-/// flows through the foam in channels, joining its holes into pools): along
+-/// the zero lines of two warped noises, 2 to 10 cm wide (the second's
+-/// narrower), none right at the front, so the dense band there stays. At
+-/// (x, z), `d` m back: about the distance (m) out from the nearest lane's
+-/// edge (negative in a lane).
+-fn lanes(x: f32, z: f32, d: f32, seed: u32) -> f32 {
+-    let s = seed;
+-    let (cx, cz) = (
+-        x + 0.35 * fbm(x * 0.8, z * 0.8, s ^ 0x7a, 2),
+-        z + 0.25 * fbm(x * 0.8 + 3.3, z * 0.8, s ^ 0x7b, 2),
+-    );
+-    // Each noise's value over its usual slope: about metres off its line.
+-    let l1 = fbm(cx * 0.6, cz * 0.95, s ^ 0x7c, 2).abs() / 0.75;
+-    let l2 = fbm(cx * 1.0 + 7.7, cz * 0.7, s ^ 0x7d, 2).abs() / 0.95;
+-    let front = 1.0 - smoothstep(1.5, 2.3, d);
+-    let wide = (0.01 + 0.04 * (0.5 + 0.5 * fbm(x * 0.9, z * 1.1, s ^ 0x7e, 2))) * (1.0 - front);
+-    (l1 - wide).min(l2 - 0.4 * wide) + 0.3 * front
+-}
+-
+-/// Behind the dense band (2.3 to 5.4 m back), lace: foam ribbons 10 to 25 cm
+-/// wide (half that far back) along the winding zero lines of a noise, round
+-/// open gaps half a metre to a metre and a half across, here and there; how
+-/// full of foam it is at (x, z), `d` m back, as [`patch`] (negative off the
+-/// lace).
+-fn web(x: f32, z: f32, d: f32, fresh: f32, seed: u32) -> f32 {
+-    let s = seed;
+-    if fresh > 0.0 {
+-        let f = |x: f32, z: f32| {
+-            let (wx, wz) = (
+-                x + 0.3 * fbm(x * 0.9, z * 0.9, s ^ 0x6c, 2),
+-                z + 0.2 * fbm(x * 0.9 + 5.1, z * 0.9, s ^ 0x6d, 2),
+-            );
+-            fbm(wx * 0.9, wz * 1.6, s ^ 0x6e, 2)
+-        };
+-        // How far off the line (m): the noise over its slope, so a ribbon
+-        // keeps its width (no blobs where the noise is flat).
+-        const E: f32 = 0.02;
+-        let (gx, gz) = (
+-            (f(x + E, z) - f(x - E, z)) / (2.0 * E),
+-            (f(x, z + E) - f(x, z - E)) / (2.0 * E),
+-        );
+-        let off = f(x, z).abs() / (gx * gx + gz * gz).sqrt().max(0.4);
+-        // Half its width (m): 4 to 9 cm, a third of that far back.
+-        let half = (0.04 + 0.05 * (0.5 + 0.5 * fbm(x * 0.7, z * 1.3, s ^ 0x6f, 2)))
+-            * (1.0 - 0.65 * smoothstep(3.0, 5.0, d));
+-        let rise = 0.12 * (d - 3.0).max(0.0);
+-        // Where it starts and ends, ragged as the patch's edge is.
+-        let dr = d
+-            + 0.25 * fbm(x * 2.2, z * 1.6, s ^ 0x60, 2)
+-            + 0.12 * fbm(x * 6.5, z * 4.5, s ^ 0x5f, 2);
+-        let here = smoothstep(-0.3 + rise, 0.1 + rise, fbm(x * 0.4, z * 0.8, s ^ 0x70, 2))
+-            * smoothstep(2.3, 2.8, dr)
+-            * (1.0 - smoothstep(4.8, 5.4, dr));
+-        // Off the lace (outside its band, or where it is not), clearly none.
+-        (half - off) * 4.0 * here - 0.5 * (1.0 - here)
+-    } else {
+-        -1.0
+-    }
+-}
+-
+ /// Half a wall's width (m) in the fresh patch where it is `full` (`h`: the
+ /// cell's own hash): deep in it walls of every width, some thick (full of
+ /// small bubbles); at its margins only thin threads of lace.
+ fn wall_w(full: f32, h: f32) -> f32 {
+     let thin = 0.0025 + 0.009 * h;
+-    let thick = 0.006 + 0.014 * h + 0.06 * h * h * h;
++    let thick = 0.005 + 0.011 * h + 0.045 * h * h * h;
+     thin + (thick - thin) * smoothstep(-0.05, 0.55, full)
+ }
+ 
+-/// The chance that a cell of a net, centred at `p`, runs into its
+-/// neighbour (a big gap): in the fresh patch (`in_patch`) more where its
+-/// foam is thin and never in the dense band along the front; never in the
+-/// lace ribbons (their holes are already big on their narrow ribbons).
+-fn gap_want(p: [f32; 2], half: f32, fresh: f32, seed: u32, in_patch: bool) -> f32 {
+-    if !in_patch {
+-        return 0.0;
+-    }
++/// The chance that a cell of the fresh patch's net, centred at `p`, runs
++/// into its neighbour (a big gap): more where its foam is thin (as it
++/// breaks up into lace round big pools) and never in the dense band along
++/// the front.
++fn gap_want(p: [f32; 2], half: f32, fresh: f32, seed: u32) -> f32 {
+     let d = half - p[1];
+     // Only a cell whose own hole is drawn runs on (else its neighbour's
+     // hole would be lost with it).
+@@ -919,16 +801,14 @@ fn gap_want(p: [f32; 2], half: f32, fresh: f32, seed: u32, in_patch: bool) -> f3
+         return 0.0;
+     }
+     let (o, full) = patch(p[0], p[1], d, fresh, seed);
+-    if o < 0.0 || (full > 0.0 && full <= web(p[0], p[1], d, fresh, seed) + 1e-6) {
++    if o < 0.0 {
+         return 0.0;
+     }
+-    (0.05 + 0.35 * (1.0 - smoothstep(0.0, 0.6, full))) * smoothstep(2.1, 2.8, d)
++    (0.06 + 0.28 * (1.0 - smoothstep(0.0, 0.6, full))) * smoothstep(2.0, 2.6, d)
+ }
+ 
+-/// The fresh patch's net: holes about 22 cm apart.
+-const NET_CELL: f32 = 0.22;
+-/// The lace ribbons' net: holes about half a metre apart.
+-const BAND_CELL: f32 = 0.32;
++/// The fresh patch's net: holes about 17 cm apart.
++const NET_CELL: f32 = 0.17;
+ 
+ /// The foam's fields and nets.
+ struct Field {
+@@ -939,8 +819,6 @@ struct Field {
+     seed: u32,
+     /// The fresh patch's holes...
+     net: Cells,
+-    /// ...the lace ribbons' ones...
+-    band_net: Cells,
+     /// ...and the bubbles in the fresh patch's walls, two sizes.
+     medium: Bubbles,
+     small: Bubbles,
+@@ -954,14 +832,8 @@ impl Field {
+         let net = Cells {
+             cell: NET_CELL,
+             seed: s ^ 0x33,
+-            bend: 0.05,
+-            freq: 3.0,
+-        };
+-        let band_net = Cells {
+-            cell: BAND_CELL,
+-            seed: s ^ 0x34,
+-            bend: 0.1,
+-            freq: 1.3,
++            bend: 0.08,
++            freq: 3.5,
+         };
+         // The bubbles keep to the walls: inside a hole's cell, the room is
+         // its wall's half width less the distance to the wall.
+@@ -973,7 +845,7 @@ impl Field {
+         );
+         // `bite`: how far (m) a bubble may run into a hole. None where two
+         // cells run into each other (their wall is gone: a big gap).
+-        let want = move |p: [f32; 2]| gap_want(p, half, fresh, s, true);
++        let want = move |p: [f32; 2]| gap_want(p, half, fresh, s);
+         let in_wall = |x: f32, z: f32, bite: f32| {
+             let w = net.bent(x, z);
+             let (x0, z0) = (x - w[0], z - w[1]);
+@@ -986,9 +858,7 @@ impl Field {
+             }
+             let (o, full) = patch(x0, z0, half - z0, fresh, s);
+             let h = noise::hash2(a, b, net.seed ^ 0x2545);
+-            (wall_w(full, h) - 1.15 * e - 0.002 + bite)
+-                .min(o - 0.004)
+-                .min(lanes(x, z, half - z, s) - 0.01)
++            (wall_w(full, h) - 1.15 * e - 0.002 + bite).min(o - 0.004)
+         };
+         let fill = move |dmax: f32, share: f32, reach: f32| {
+             move |x: f32, z: f32, r: f32| {
+@@ -1021,7 +891,6 @@ impl Field {
+             lace: v.f("lace").max(0.0),
+             seed,
+             net,
+-            band_net,
+             medium,
+             small,
+         }
+@@ -1065,41 +934,6 @@ impl Field {
+         (0.32 - 0.0065 * d) - fbm(wx * 0.11, wz * 0.28, self.seed ^ 0x43, 2)
+     }
+ 
+-    /// The lace ribbons at (x, z), as [`Field::at`]: a ribbon of foam along
+-    /// a crest line, 10 cm to a metre wide (wider in its clumps), broken
+-    /// where the crest is; its holes are drawn over it ([`Field::holes`]).
+-    fn band(&self, x: f32, z: f32) -> [f32; 3] {
+-        let d = self.back(z);
+-        if self.lace <= 0.0 || !(BAND_START..=BAND_END).contains(&d) {
+-            return [-1.0, 1.0, 0.0];
+-        }
+-        let s = self.seed;
+-        let (wx, wz) = self.warp(x, z);
+-        let c = self.crest(wx, wz);
+-        // How far from the crest line (m): its value over its slope.
+-        let e = 0.08;
+-        let gx = (self.crest_at(x + e, z) - self.crest_at(x - e, z)) / (2.0 * e);
+-        let gz = (self.crest_at(x, z + e) - self.crest_at(x, z - e)) / (2.0 * e);
+-        let off = c.abs() / (gx * gx + gz * gz).sqrt().max(0.02);
+-        let clump = smoothstep(-0.15, 0.5, fbm(wx * 0.3, wz * 0.6, s ^ 0x46, 3));
+-        let on = smoothstep(0.0, 0.12, self.crest_gap(wx, wz, d));
+-        let grow =
+-            smoothstep(BAND_START, BAND_START + 2.0, d) * (1.0 - smoothstep(11.0, BAND_END, d));
+-        let fray = 0.2 + 1.6 * (0.5 + 0.5 * fbm(wx * 1.5, wz * 3.0, s ^ 0x47, 2));
+-        // Less a pixel and a half (seen along the view), so where a ribbon
+-        // would thin to a hairline it ends instead (the web's threads are
+-        // the thin lace there).
+-        let hw = (0.4 * clump - 0.02) * fray * on * grow * self.lace - 1.5 * px(d).1;
+-        // Its edge frayed into threads by a fine noise (no flat border).
+-        let threads = fbm(wx * 4.0, wz * 7.0, s ^ 0x48, 2);
+-        let inside = hw - off - 0.07 * threads.max(0.0);
+-        let outline = inside.min((self.spread(d) - x.abs()) * 0.1);
+-        let t = (0.2 + 0.55 * clump * smoothstep(0.0, 0.25, inside))
+-            * smoothstep(0.0, 0.05, inside + 0.02)
+-            * (1.0 - 0.45 * smoothstep(7.0, 20.0, d));
+-        [outline, 1.0, t]
+-    }
+-
+     /// How much of the middle distance's lace web is at (x, z), `d` back (0
+     /// none, about 1 full): in winding bands along the crest lines, 12 to
+     /// 52 cm either side of them, patchy and broken here and there, and
+@@ -1153,16 +987,19 @@ impl Field {
+     }
+ 
+     /// The fresh patch's sheet's thickness (0..1) at (x, z), where it is
+-    /// `full`: a grey film fraying out past its edge, lighter foam in it and
+-    /// thick white foam deep in it, in soft puffs.
++    /// `full`: a grey film fraying out past its edge, greyer, thinner lace
++    /// where it breaks up and thick foam deep in it, mottled in small puffs
++    /// of white and grey a few centimetres across (its bubbles catching
++    /// the light and shading each other), never in big grey blotches.
+     fn sheet_t(&self, x: f32, z: f32, full: f32) -> f32 {
+         let s = self.seed;
+         if full < 0.0 {
+             return 0.12 + 0.05 * fbm(x * 6.0, z * 6.0, s ^ 0x65, 2);
+         }
+-        (0.2 + 0.3 * smoothstep(0.0, 0.5, full)
+-            + 0.55 * fbm(x * 1.7, z * 1.7, s ^ 0x64, 2)
+-            + 0.18 * fbm(x * 5.0, z * 5.0, s ^ 0x65, 2))
++        (0.08
++            + 0.38 * smoothstep(0.0, 0.7, full)
++            + 0.08 * fbm(x * 1.7, z * 1.7, s ^ 0x64, 2)
++            + 0.52 * fbm(x * 9.0, z * 9.0, s ^ 0x65, 1))
+         .clamp(0.0, 1.0)
+     }
+ 
+@@ -1177,38 +1014,28 @@ impl Field {
+             return [-1.0, 1.0, 0.0];
+         }
+         let (o, full) = patch(x, z, d, self.fresh, self.seed);
+-        let lane = lanes(x, z, d, self.seed);
+         let side = self.spread(d) - x.abs() - 0.02;
++        // Towards its back only the fuller foam: where it is nearly gone,
++        // none (no thin grey islands and slivers left behind it; the lace
++        // web lies there).
++        let o = o - 0.14 * smoothstep(2.2, 2.8, d);
+         let outline = (o + 0.05)
+-            .min(lane)
+             .min(d - 1.2)
+             .min(side)
+             .min(self.half - 0.2 - x.abs());
+-        // The foam thins out over its last 5 to 30 cm, frayed into threads
++        // The foam thins out over its last 2 to 7 cm, frayed into threads
+         // by a fine noise, so its edge fades through every tone into the
+-        // water instead of ending crisply.
++        // water instead of ending crisply (wider, it would be a grey film
++        // with the holes' water lying over it).
+         let s = self.seed;
+-        let fray = 0.03 + 0.12 * (0.5 + 0.5 * fbm(x * 2.2, z * 3.5, s ^ 0x6a, 2));
++        let fray = 0.02 + 0.05 * (0.5 + 0.5 * fbm(x * 2.2, z * 3.5, s ^ 0x6a, 2));
+         let thread = (0.5
+             + 0.5
+                 * (0.6 * fbm(x * 3.0, z * 3.0, s ^ 0x6b, 2)
+                     + 0.5 * fbm(x * 12.0, z * 10.0, s ^ 0x58, 1)))
+         .clamp(0.0, 1.0);
+-        let mut t = self.sheet_t(x, z, full);
+-        // The lace ribbons: white foam, frayed over only their last few
+-        // centimetres.
+-        let wb = web(x, z, d, self.fresh, s);
+-        let fray = if wb > 0.0 && wb >= full - 1e-6 {
+-            t = t.max(
+-                (0.55 + 0.4 * smoothstep(0.0, 0.25, wb)) * (1.0 - 0.35 * smoothstep(3.0, 5.2, d)),
+-            );
+-            0.25 * fray
+-        } else {
+-            fray
+-        };
+-        // At a lane's edge it thins out over only 2 to 4 cm.
+-        let taper = smoothstep(0.0, fray, o + 0.05 - 0.06 * thread)
+-            * smoothstep(0.0, 0.02 + 0.02 * thread, lane);
++        let t = self.sheet_t(x, z, full);
++        let taper = smoothstep(0.0, fray, o + 0.05 - 0.06 * thread);
+         [outline, 1.0, t * taper]
+     }
+ 
+@@ -1223,7 +1050,7 @@ impl Field {
+         }
+         let (z0, z1) = (self.half - d1, self.half - d0);
+         let xh = self.spread(d1);
+-        let want = |p: [f32; 2]| gap_want(p, self.half, self.fresh, self.seed, true);
++        let want = |p: [f32; 2]| gap_want(p, self.half, self.fresh, self.seed);
+         let s = self.seed ^ 0x9e37;
+         for j in (z0 / CELL).floor() as i32..=(z1 / CELL).ceil() as i32 {
+             for i in (-xh / CELL).floor() as i32..=(xh / CELL).ceil() as i32 {
+@@ -1270,28 +1097,24 @@ impl Field {
+         }
+     }
+ 
+-    /// The holes: the fresh patch's net (`fresh`) or the lace ribbons' one,
+-    /// each drawn where its cell's middle is in or near the foam, in three
++    /// The fresh patch's holes, each drawn where its cell's middle is in or
++    /// near the foam, in three
+     /// sizes: now and then two cells run into one big gap (their wall
+     /// gone), more where the foam is thin; in thick foam near the front most
+     /// cells split into two to four smaller, round ones with thin walls
+     /// between; the rest one hole a cell, every one rounded into a smooth
+     /// blob. A hole wholly in the foam thins into the water through its rim
+     /// (one to three narrow rings, their tones stepping evenly down from the
+-    /// foam's round it), round open water or, now and then, a grey film; one
+-    /// at the foam's edge or a lane's is only open water, biting into the
+-    /// edge, so the lane's water and its run together.
+-    fn holes(&self, fresh: bool, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder) {
+-        let net = if fresh { &self.net } else { &self.band_net };
++    /// foam's round it), round open water or, now and then, a grey film. A
++    /// hole at the foam's edge shrinks until it lies wholly in the foam (or
++    /// is left out), so no hole's water ever lies over the foam's own edge.
++    fn holes(&self, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder) {
++        let net = &self.net;
+         let c = net.cell;
+-        let (d0, d1) = if fresh {
+-            (1.15, self.patch_end())
+-        } else {
+-            (BAND_START, BAND_END.min(self.reach))
+-        };
++        let (d0, d1) = (1.15, self.patch_end());
+         let (z0, z1) = (self.half - d1, self.half - d0);
+         let xh = self.spread(d1) + c;
+-        let want = |p: [f32; 2]| gap_want(p, self.half, self.fresh, self.seed, fresh);
++        let want = |p: [f32; 2]| gap_want(p, self.half, self.fresh, self.seed);
+         for b in (z0 / c).floor() as i32 - 1..=(z1 / c).ceil() as i32 + 1 {
+             for a in (-xh / c).floor() as i32 - 1..=(xh / c).ceil() as i32 + 1 {
+                 let p = net.site(a, b);
+@@ -1306,29 +1129,16 @@ impl Field {
+                 let gone = merges(net, a, b, &want).then_some((a + 1, b));
+                 let h = noise::hash2(a, b, net.seed ^ 0x2545);
+                 let h2 = noise::hash2(a, b, net.seed ^ 0x7a31);
+-                let (o, w, t, full) = if fresh {
+-                    let (o, full) = patch(p[0], p[1], d, self.fresh, self.seed);
+-                    if full > 0.0 && full <= web(p[0], p[1], d, self.fresh, self.seed) + 1e-6 {
+-                        // In the lace ribbons: no holes, only bubbles.
+-                        continue;
+-                    }
+-                    if gone.is_none() && h2 > 0.82 && full > 0.3 {
+-                        // A solid lump of foam: no hole.
+-                        continue;
+-                    }
+-                    // No wall thinner than about three pixels: thinner, it
+-                    // flickers in and out, so neighbouring holes seem to
+-                    // overlap like two layers.
+-                    (
+-                        o,
+-                        wall_w(full, h).max(1.5 * px(d).0),
+-                        self.sheet_t(p[0], p[1], full),
+-                        full,
+-                    )
+-                } else {
+-                    let [o, _, t] = self.band(p[0], p[1]);
+-                    (o, -0.03 + 0.04 * h + 0.05 * t, t, 0.0)
+-                };
++                let (o, full) = patch(p[0], p[1], d, self.fresh, self.seed);
++                if gone.is_none() && h2 > 0.9 && full > 0.3 {
++                    // A solid lump of foam: no hole.
++                    continue;
++                }
++                // No wall thinner than about three pixels: thinner, it
++                // flickers in and out, so neighbouring holes seem to
++                // overlap like two layers.
++                let w = wall_w(full, h).max(1.5 * px(d).0);
++                let t = self.sheet_t(p[0], p[1], full);
+                 if o < -0.5 * c {
+                     continue;
+                 }
+@@ -1337,8 +1147,7 @@ impl Field {
+                     continue;
+                 }
+                 let hs = noise::hash2(a, b, net.seed ^ 0x5e11);
+-                let pieces = if fresh
+-                    && gone.is_none()
++                let pieces = if gone.is_none()
+                     && hs < 0.6 * smoothstep(0.1, 0.55, full) * (1.0 - smoothstep(2.4, 3.2, d))
+                 {
+                     let m = 2 + (noise::hash2(a, b, net.seed ^ 0x5e12) * 2.99) as usize;
+@@ -1351,64 +1160,85 @@ impl Field {
+                 let round = if pieces.len() > 1 { 1.0 } else { 0.45 };
+                 for (i, poly) in pieces.iter().enumerate() {
+                     // A corner about every 6 pixels round it (at High).
+-                    let (outline, middle, r) = net.shape(poly, 7.0 * px(d).0 / k, round);
++                    let (mut outline, middle, mut r) = net.shape(poly, 7.0 * px(d).0 / k, round);
+                     // Where the foam's sheet is (a few millimetres in from
+-                    // its outline, the lanes' too, so a hole never shows
+-                    // past it over the water).
++                    // its outline, so a hole never shows past it over the
++                    // water).
+                     // Only where the sheet is drawn: in its outline and
+                     // thick enough for its first tone (where it is thinner,
+                     // the water under it shows, and a hole's water lying
+                     // over that would show its own edge there, like a
+                     // second layer).
+                     let edge = |x: f32, z: f32| {
+-                        let [o, _, t] = if fresh {
+-                            self.at(x, z)
+-                        } else {
+-                            self.band(x, z)
+-                        };
++                        let [o, _, t] = self.at(x, z);
+                         o.min(0.15 * (t - LEVELS[0] - 0.02)) - 0.006
+                     };
+                     let fs: Vec<f32> = outline.iter().map(|v| edge(v[0], v[1])).collect();
+-                    let lift = (if fresh { 0.0006 } else { 0.0012 }) + 0.0002 * d;
++                    let lift = 0.0006 + 0.0002 * d;
+                     if fs.iter().all(|&f| f < 0.0) {
+                         continue;
+                     }
+                     if fs.iter().any(|&f| f < 0.0) {
+-                        // At the foam's edge (or a lane's) a hole is rimless
+-                        // open water cut to the foam, so it runs into the
+-                        // water past it. It lies a little over the rimmed
+-                        // ones, so where it runs into one it covers that rim.
+-                        fan_pulled(
+-                            water,
+-                            &outline,
+-                            &fs,
+-                            middle,
+-                            &edge,
+-                            lift + 0.0003,
+-                            self.seed,
+-                        );
+-                        continue;
++                        // At the foam's edge a hole shrinks
++                        // round its middle until it lies wholly in the foam,
++                        // a wall left between it and the water past it: no
++                        // hole is ever cut open into the water, so none
++                        // lies over the foam's own edge in long dark wedges.
++                        // Too small then, none.
++                        if edge(middle[0], middle[1]) < 0.0 {
++                            continue;
++                        }
++                        let at = |v: [f32; 2], m: f32| {
++                            [
++                                middle[0] + (v[0] - middle[0]) * m,
++                                middle[1] + (v[1] - middle[1]) * m,
++                            ]
++                        };
++                        let fits = |m: f32| {
++                            outline.iter().all(|&v| {
++                                let q = at(v, m);
++                                edge(q[0], q[1]) >= 0.0
++                            })
++                        };
++                        let (mut lo, mut hi) = (0.0f32, 1.0f32);
++                        for _ in 0..6 {
++                            let m = 0.5 * (lo + hi);
++                            if fits(m) {
++                                lo = m;
++                            } else {
++                                hi = m;
++                            }
++                        }
++                        if lo < 0.3 {
++                            continue;
++                        }
++                        let m = 0.9 * lo;
++                        outline = outline.iter().map(|&v| at(v, m)).collect();
++                        r *= m;
+                     }
+                     let hr = noise::hash2(a + 31 * i as i32, b, net.seed ^ 0x51f1);
+-                    // The rim: 2 to 5 cm of the way in (at most 60
+-                    // percent).
+-                    let rim = ((0.25 + 0.3 * hr) * r).clamp(0.02, 0.05).min(0.6 * r) / r.max(1e-4);
+-                    // A ring every 3 or so pixels of it on screen (one to
+-                    // four), their tones stepping evenly down from the
++                    // The rim: 1 to 2.5 cm of the way in (at most 40
++                    // percent): a soft ramp, not a halo.
++                    let rim =
++                        ((0.12 + 0.15 * hr) * r).clamp(0.01, 0.025).min(0.4 * r) / r.max(1e-4);
++                    // A ring every 2 or so pixels of it on screen (one to
++                    // three), their tones stepping evenly down from the
+                     // foam's round it towards the water's: a smooth ramp.
+                     let wide = rim * r / px(d).0 * k;
+-                    let count = ((wide / 3.0).round() as usize).clamp(1, 3);
++                    let count = ((wide / 2.0).round() as usize).clamp(1, 3);
+                     // In thin foam a hole is plain open water (a rim there
+                     // would be no lighter than the film round it).
+                     let top = Tones::tone_of(t).unwrap_or(0);
+                     let rims: Vec<usize> = if hr < 0.8 && w > 0.004 && top >= 3 {
++                        // Down from just under the foam's own tone to about
++                        // half of it at the water's edge.
+                         (0..count)
+-                            .map(|i| top * (count - i) / (count + 1))
++                            .map(|i| top - 1 - (top / 2 - 1) * i / (count - 1).max(1))
+                             .collect()
+                     } else {
+                         Vec::new()
+                     };
+-                    let film = !rims.is_empty() && top >= 4 && h2 < 0.08;
++                    let film = !rims.is_empty() && top >= 4 && h2 < 0.2;
+                     let lift = if rims.is_empty() { lift + 0.0003 } else { lift };
+                     draw_hole(
+                         tones,
+@@ -1451,23 +1281,25 @@ fn normal(x: f32, z: f32, seed: u32) -> [f32; 3] {
+     [-dx / l, 1.0 / l, -dz / l]
+ }
+ 
+-/// The foam's lumpy relief at (x, z): the surface's normal tipped by up to
+-/// about `amp` / 2 down the slopes of a gentle, lumpy height (lumps about
+-/// 14 and 28 cm across), smooth enough for the grid's corners to follow
+-/// (no facets), so the scene's light gives the foam soft highlights and
+-/// hollows.
++/// The foam's lumpy relief at (x, z): the surface's normal tipped down the
++/// slopes of a lumpy height (lumps about 7, 14 and 28 cm across: clusters
++/// of bubbles), `amp` strong, smooth enough for the grid's corners to
++/// follow (no facets), so the scene's light gives the foam soft highlights
++/// and grey hollows that blend into each other.
+ fn domed(x: f32, z: f32, amp: f32, seed: u32) -> [f32; 3] {
+     let n = normal(x, z, seed);
+     if amp <= 0.0 {
+         return n;
+     }
+     let h = |x: f32, z: f32| {
+-        fbm(x * 7.0, z * 7.0, seed ^ 0xd0e1, 1) + 0.8 * fbm(x * 3.5, z * 3.5, seed ^ 0xd0e2, 1)
++        0.6 * fbm(x * 14.0, z * 14.0, seed ^ 0xd0e3, 1)
++            + fbm(x * 7.0, z * 7.0, seed ^ 0xd0e1, 1)
++            + 0.8 * fbm(x * 3.5, z * 3.5, seed ^ 0xd0e2, 1)
+     };
+-    const E: f32 = 0.004;
++    const E: f32 = 0.003;
+     let gx = (h(x + E, z) - h(x - E, z)) / (2.0 * E);
+     let gz = (h(x, z + E) - h(x, z - E)) / (2.0 * E);
+-    let k = 0.03 * amp;
++    let k = 0.05 * amp;
+     geo::normalize([n[0] - k * gx, n[1], n[2] - k * gz])
+ }
+ 
+@@ -1890,37 +1722,37 @@ impl Tones {
+ 
+ /// The longest run of whole cells drawn as one quad.
+ const RUN: u32 = 5;
+-/// Where the lace bands start and end (m back from the front).
+-const BAND_START: f32 = 3.2;
+-const BAND_END: f32 = 24.0;
+ /// The fresh patch grid's columns across the fan (at High)...
+-const PATCH_COLUMNS: f32 = 190.0;
++const PATCH_COLUMNS: f32 = 170.0;
+ /// ...and its rows' spacing on screen (pixels, at High).
+ const PATCH_PITCH: f32 = 9.0;
+ 
+-/// The lace web of the middle distance (about 2.5 to 24 m back): along the
++/// The lace web of the middle distance (about 2.5 to 10 m back): along the
+ /// wave crests, in winding bands a quarter of a metre to a metre wide,
+ /// broken here and there, foam lace round open cells of water, as the foam
+ /// a wave left behind is drawn out into a net. Its cells are a jittered
+-/// grid's Voronoi cells (four nets, cells of 12, 20, 32 and 50 cm, the
+-/// bigger further back). In the band's body a cell is a patch of foam with
+-/// a rounded hole of open water over it, inset from each wall by one to two
+-/// pixels as seen across that wall, so neighbouring cells leave thin walls
+-/// between their holes, thickening where three meet; at its margins only
+-/// some walls are left, as loose threads (ribbons a pixel or two wide).
++/// grid's Voronoi cells (two nets, cells of 12 and 20 cm, the bigger
++/// further back). In the band's body a cell is a patch of foam with a hole
++/// of open water over it, inset from each wall by its own width (most
++/// walls a pixel or two, some much thicker, thicker along the crests), so
++/// the walls between the holes vary; here and there two holes run into one
++/// across a missing wall, a cell is split into two or three small holes or
++/// left as a solid clump, and every hole's outline is dented by a fine
++/// noise: an irregular lace of every cell size, never an even honeycomb.
++/// At its margins some walls are left as loose threads, only next to the
++/// lace (never lone sticks on the water). The lace greys with distance (the
++/// thin walls a pixel wide mix with the water) and fades out by about 10 m,
++/// where only the crest lines' faint hairlines ([`strands`]) are left.
+ /// Every corner is bent by the same gentle warp, so the web stays joined.
+-/// None where the fresh patch's own foam or the lace ribbons are.
+-fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder) {
++/// Each lace cell is a ring of foam round its hole (the hole is the water
++/// under it), so no water is ever laid over foam there. None where the
++/// fresh patch's own foam is.
++fn lace_web(f: &Field, k: f32, tones: &mut Tones) {
+     if f.lace <= 0.0 || k <= 0.0 {
+         return;
+     }
+     let s = f.seed;
+-    for (cell, d0, d1, salt) in [
+-        (0.12f32, 2.0f32, 8.0f32, 0x81u32),
+-        (0.2, 6.5, 12.5, 0x82),
+-        (0.32, 11.0, 18.0, 0x83),
+-        (0.5, 16.0, 24.0, 0x86),
+-    ] {
++    for (cell, d0, d1, salt) in [(0.12f32, 2.0f32, 7.5f32, 0x81u32), (0.2, 5.5, 10.0, 0x82)] {
+         let d1 = d1.min(f.reach);
+         if d1 <= d0 + 1.0 {
+             continue;
+@@ -1936,17 +1768,31 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder)
+         let bend = |p: [f32; 2]| -> [f32; 2] {
+             let (u, v) = (p[0] / cell, p[1] / cell);
+             [
+-                p[0] + 0.25 * cell * fbm(u * 1.3, v * 1.3, s ^ salt ^ 0x5a5a, 2),
+-                p[1] + 0.25 * cell * fbm(u * 1.3 + 4.7, v * 1.3, s ^ salt ^ 0xa5a5, 2),
++                p[0] + 0.32 * cell * fbm(u * 1.3, v * 1.3, s ^ salt ^ 0x5a5a, 2)
++                    + 0.1 * cell * fbm(u * 4.1, v * 4.1, s ^ salt ^ 0x5a5b, 1),
++                p[1] + 0.32 * cell * fbm(u * 1.3 + 4.7, v * 1.3, s ^ salt ^ 0xa5a5, 2)
++                    + 0.1 * cell * fbm(u * 4.1 + 2.9, v * 4.1, s ^ salt ^ 0xa5a6, 1),
+             ]
+         };
+-        // Whether the fresh patch's own foam or the lace ribbons are at a
+-        // point (or within 3 cm of it): the web keeps clear of them, so it
+-        // never lies over them like a second layer.
++        // A wall's own hash, the same from either side of it.
++        let pair = |a: i32, b: i32, a2: i32, b2: i32| -> f32 {
++            let ((a, b), (a2, b2)) = if (a, b) < (a2, b2) {
++                ((a, b), (a2, b2))
++            } else {
++                ((a2, b2), (a, b))
++            };
++            noise::hash2(
++                a.wrapping_mul(7919).wrapping_add(a2),
++                b.wrapping_mul(7927).wrapping_add(b2),
++                s ^ salt ^ 0x3c3c,
++            )
++        };
++        // Whether the fresh patch's own foam is at a point (or within 3 cm
++        // of it): the web keeps clear of it, so it never lies over it like
++        // a second layer.
+         let taken = |p: [f32; 2]| -> bool {
+             let [o, _, t] = f.at(p[0], p[1]);
+-            let [ob, _, tb] = f.band(p[0], p[1]);
+-            (o > -0.03 && t >= LEVELS[0]) || (ob > -0.03 && tb >= LEVELS[0])
++            o > -0.03 && t >= LEVELS[0]
+         };
+         // How much lace there is at a point.
+         let mask = |p: [f32; 2]| -> f32 {
+@@ -2020,14 +1866,15 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder)
+                 if solid(a, b) {
+                     let on = cells[((b - b0) * na + a - a0) as usize].0;
+                     let (pxx, pzz) = px(d);
+-                    // Half a wall, in pixels.
+-                    let wpx = (0.75 + 0.9 * on)
++                    // Half a wall, in pixels: thicker along the crests.
++                    let wpx = (0.45 + 0.6 * on)
+                         * (1.0 - 0.3 * far)
+-                        * (1.0 + 0.8 * (1.0 - smoothstep(2.6, 5.0, d)))
+-                        * (0.8 + 0.4 * noise::hash2(a, b, s ^ salt ^ 0x78))
++                        * (1.0 + 0.6 * (1.0 - smoothstep(2.6, 5.0, d)))
+                         * f.lace.min(1.5);
+-                    // Its hole: the cell inset from each wall by `wpx`
+-                    // pixels as seen across that wall.
++                    // Its hole: the cell inset from each wall by that wall's
++                    // own width (most thin, a few thick), as seen across it;
++                    // across about one wall in six of the nearest ring, no
++                    // wall: the two holes run into one.
+                     let r = 3.5 * cell;
+                     let mut hole = vec![
+                         [p[0] - r, p[1] + r],
+@@ -2040,58 +1887,165 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder)
+                             if (da, db) == (0, 0) || hole.len() < 3 {
+                                 continue;
+                             }
++                            let hw = pair(a, b, a + da, b + db);
++                            let near_ring = da.abs() <= 1 && db.abs() <= 1;
++                            if near_ring && hw < 0.16 && solid(a + da, b + db) {
++                                continue;
++                            }
+                             let q = net.site(a + da, b + db);
+                             let (nx, nz) = (q[0] - p[0], q[1] - p[1]);
+                             let l = (nx * nx + nz * nz).sqrt().max(1e-6);
+                             let (nx, nz) = (nx / l, nz / l);
+-                            let wm = wpx * ((nx * pxx).powi(2) + (nz * pzz).powi(2)).sqrt();
++                            let wide = 0.4 + 2.6 * hw * hw * hw;
++                            let wm = wpx * wide * ((nx * pxx).powi(2) + (nz * pzz).powi(2)).sqrt();
+                             hole = clip_half(&hole, p, [nx, nz], 0.5 * l - wm);
+                         }
+                     }
+-                    let Some(tone) = Tones::tone_of((0.45 + 0.3 * on) * (1.0 - 0.3 * far)) else {
++                    // Greyer further back: the thin walls a pixel or two
++                    // wide mix with the water between them.
++                    let grey = 1.0 - 0.45 * smoothstep(3.2, 9.0, d);
++                    let Some(tone) = Tones::tone_of((0.16 + 0.24 * on) * grey) else {
+                         continue;
+                     };
+-                    // The foam: the whole cell, each wall bent (in two
+-                    // pieces in the nearer nets, where a wall is longer on
+-                    // screen).
+-                    let mut rim: Vec<[f32; 2]> = Vec::with_capacity(2 * n);
+-                    for i in 0..n {
+-                        let (e0, e1) = (poly[i], poly[(i + 1) % n]);
+-                        rim.push(bend(e0));
+-                        if cell < 0.3 {
+-                            rim.push(bend([0.5 * (e0[0] + e1[0]), 0.5 * (e0[1] + e1[1])]));
++                    let hc = noise::hash2(a, b, s ^ salt ^ 0x78);
++                    // Its hole: rounded, a corner about every 6 pixels round
++                    // it, its outline dented in by a fine noise (walls
++                    // thicken and thin along their length). Now and then a
++                    // solid clump (no hole), or the hole split into two or
++                    // three small ones.
++                    let pieces: Vec<Vec<[f32; 2]>> = if hole.len() >= 3 && hc > 0.08 * (0.5 + on) {
++                        if hc < 0.3 {
++                            let m = 2 + (noise::hash2(a, b, s ^ salt ^ 0x76) * 1.99) as usize;
++                            split(&hole, m, wpx * pxx * 1.5, s ^ salt, (a, b))
++                        } else {
++                            vec![hole]
+                         }
+-                    }
+-                    let mid = bend(p);
+-                    let bld = &mut tones.builders[tone];
+-                    let c = bld.vertex(at(mid, lift), normal(mid[0], mid[1], s));
+-                    let vs: Vec<u32> = rim
++                    } else {
++                        Vec::new()
++                    };
++                    // Whether a point is in this cell (each hole's middle
++                    // must be, for its ring to be cut to the cell's walls).
++                    let inside = |q: [f32; 2]| {
++                        let sides: Vec<f32> = (0..n)
++                            .map(|i| {
++                                let (e0, e1) = (poly[i], poly[(i + 1) % n]);
++                                (e1[0] - e0[0]) * (q[1] - e0[1]) - (e1[1] - e0[1]) * (q[0] - e0[0])
++                            })
++                            .collect();
++                        sides.iter().all(|&v| v > 0.0) || sides.iter().all(|&v| v < 0.0)
++                    };
++                    let rings: Vec<(Vec<[f32; 2]>, [f32; 2])> = pieces
+                         .iter()
+-                        .map(|&v| bld.vertex(at(v, lift), domed(v[0], v[1], RELIEF[tone], s)))
++                        .filter(|h| h.len() >= 3)
++                        .filter_map(|h| {
++                            let round0 = rounded(h, 6.0 * pxx / k, 0.55);
++                            let m = round0.len() as f32;
++                            let c0 = round0
++                                .iter()
++                                .fold([0.0f32; 2], |a, v| [a[0] + v[0] / m, a[1] + v[1] / m]);
++                            let dented = round0
++                                .iter()
++                                .map(|&v| {
++                                    let n = fbm(
++                                        v[0] * 2.6 / cell,
++                                        v[1] * 2.6 / cell,
++                                        s ^ salt ^ 0x6d6d,
++                                        2,
++                                    );
++                                    let dent = (0.3 * (0.5 + 0.5 * n)).clamp(0.0, 0.3);
++                                    [v[0] + (c0[0] - v[0]) * dent, v[1] + (c0[1] - v[1]) * dent]
++                                })
++                                .collect();
++                            inside(c0).then_some((dented, c0))
++                        })
+                         .collect();
+-                    for i in 0..vs.len() {
+-                        let i1 = (i + 1) % vs.len();
+-                        up(bld, [c, vs[i], vs[i1]], [mid, rim[i], rim[i1]]);
++                    let bld = &mut tones.builders[tone];
++                    if rings.is_empty() {
++                        // A solid clump: the whole cell, each wall bent (in
++                        // two pieces in the nearer net, where a wall is
++                        // longer on screen).
++                        let mut rim: Vec<[f32; 2]> = Vec::with_capacity(2 * n);
++                        for i in 0..n {
++                            let (e0, e1) = (poly[i], poly[(i + 1) % n]);
++                            rim.push(bend(e0));
++                            if cell < 0.3 {
++                                rim.push(bend([0.5 * (e0[0] + e1[0]), 0.5 * (e0[1] + e1[1])]));
++                            }
++                        }
++                        let mid = bend(p);
++                        let c = bld.vertex(at(mid, lift), normal(mid[0], mid[1], s));
++                        let vs: Vec<u32> = rim
++                            .iter()
++                            .map(|&v| bld.vertex(at(v, lift), domed(v[0], v[1], RELIEF[tone], s)))
++                            .collect();
++                        for i in 0..vs.len() {
++                            let i1 = (i + 1) % vs.len();
++                            up(bld, [c, vs[i], vs[i1]], [mid, rim[i], rim[i1]]);
++                        }
++                        continue;
+                     }
+-                    // The hole over it: open water, rounded, a corner about
+-                    // every 8 pixels round it.
+-                    if hole.len() >= 3 {
+-                        let round: Vec<[f32; 2]> = rounded(&hole, 8.0 * pxx / k, 0.5)
+-                            .into_iter()
+-                            .map(bend)
++                    // The foam: a ring round each hole, out to the cell's
++                    // own walls where a lace cell is next to it (the two
++                    // meet in one wall) and, where none is (the lace's
++                    // margin), out only a wall's width: the lace's edge
++                    // follows its holes in rounded loops, never a cell's
++                    // straight side. The hole is the water under it (no
++                    // second layer over the foam).
++                    let mw = 1.6 * wpx * (0.8 + 0.5 * noise::hash2(a, b, s ^ salt ^ 0x75));
++                    for (inner, c0) in &rings {
++                        // Every direction round its middle that a corner of
++                        // the hole or of the cell lies in.
++                        let mut angs: Vec<f32> = inner
++                            .iter()
++                            .chain(poly.iter())
++                            .map(|v| (v[1] - c0[1]).atan2(v[0] - c0[0]))
+                             .collect();
+-                        let m = round.len() as f32;
+-                        let hc = round
++                        angs.sort_by(f32::total_cmp);
++                        angs.dedup_by(|x, y| (*x - *y).abs() < 1e-4);
++                        let mut ins: Vec<[f32; 2]> = Vec::with_capacity(angs.len());
++                        let mut outs: Vec<[f32; 2]> = Vec::with_capacity(angs.len());
++                        for &t in &angs {
++                            let u = [t.cos(), t.sin()];
++                            let (Some(ri), Some(rc)) =
++                                (ray_out(*c0, u, inner), ray_out(*c0, u, &poly))
++                            else {
++                                continue;
++                            };
++                            let q = [c0[0] + u[0] * rc, c0[1] + u[1] * rc];
++                            let (_, (oa, ob), _) = net.wall(q[0] - 1e-4 * u[0], q[1] - 1e-4 * u[1]);
++                            let shared = solid(oa, ob) && (oa, ob) != (a, b);
++                            let ro = if shared {
++                                rc
++                            } else {
++                                (ri + mw * ((u[0] * pxx).powi(2) + (u[1] * pzz).powi(2)).sqrt())
++                                    .min(rc)
++                            }
++                            .max(ri);
++                            ins.push(bend([c0[0] + u[0] * ri, c0[1] + u[1] * ri]));
++                            outs.push(bend([c0[0] + u[0] * ro, c0[1] + u[1] * ro]));
++                        }
++                        let m = ins.len();
++                        if m < 3 {
++                            continue;
++                        }
++                        let vi: Vec<u32> = ins
+                             .iter()
+-                            .fold([0.0f32; 2], |a, v| [a[0] + v[0] / m, a[1] + v[1] / m]);
+-                        let c = water.vertex(at(hc, lift + 0.0004), normal(hc[0], hc[1], s));
+-                        let vs: Vec<u32> = round
++                            .map(|&v| bld.vertex(at(v, lift), domed(v[0], v[1], RELIEF[tone], s)))
++                            .collect();
++                        let vo: Vec<u32> = outs
+                             .iter()
+-                            .map(|&v| water.vertex(at(v, lift + 0.0004), normal(v[0], v[1], s)))
++                            .map(|&v| bld.vertex(at(v, lift), domed(v[0], v[1], RELIEF[tone], s)))
+                             .collect();
+-                        for i in 0..vs.len() {
+-                            let i1 = (i + 1) % vs.len();
+-                            up(water, [c, vs[i], vs[i1]], [hc, round[i], round[i1]]);
++                        for q in 0..m {
++                            let q1 = (q + 1) % m;
++                            let thin = |v: [f32; 2], w: [f32; 2]| {
++                                (v[0] - w[0]).powi(2) + (v[1] - w[1]).powi(2) < 1e-10
++                            };
++                            if thin(ins[q], outs[q]) && thin(ins[q1], outs[q1]) {
++                                continue;
++                            }
++                            up(bld, [vi[q], vo[q], vo[q1]], [ins[q], outs[q], outs[q1]]);
++                            up(bld, [vi[q], vo[q1], vi[q1]], [ins[q], outs[q1], ins[q1]]);
+                         }
+                     }
+                     continue;
+@@ -2115,6 +2069,14 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder)
+                     if (ob, oa) < (b, a) || solid(oa, ob) {
+                         continue;
+                     }
++                    // Only next to the lace (a loose thread frays off it),
++                    // never a lone stick out on the water.
++                    let by = |a: i32, b: i32| {
++                        (-1..=1).any(|db: i32| (-1..=1).any(|da: i32| solid(a + da, b + db)))
++                    };
++                    if !by(a, b) && !by(oa, ob) {
++                        continue;
++                    }
+                     let on = mask(mid);
+                     let dm = f.back(mid[1]);
+                     // Fewer close up, where a lone thread is long on screen.
+@@ -2127,16 +2089,25 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder)
+                         continue;
+                     }
+                     let far = smoothstep(6.0, 22.0, dm);
+-                    let w = (1.0 + 1.6 * on)
++                    let w = (0.9 + 1.4 * on)
+                         * (1.0 - 0.4 * far)
+-                        * (1.0 + 0.8 * (1.0 - smoothstep(2.6, 5.0, dm)))
++                        * (1.0 + 0.6 * (1.0 - smoothstep(2.6, 5.0, dm)))
+                         * (0.7 + 0.6 * noise::hash2(id.0, id.1, s ^ salt ^ 0x7a))
+                         * f.lace.min(1.5);
+-                    let Some(tone) = Tones::tone_of((0.4 + 0.4 * on) * (1.0 - 0.3 * far)) else {
++                    let grey = 1.0 - 0.45 * smoothstep(3.2, 9.0, dm);
++                    let Some(tone) = Tones::tone_of((0.18 + 0.2 * on) * grey) else {
+                         continue;
+                     };
+-                    let pts = [e0, mid, e1].map(bend);
+-                    for j in 0..2 {
++                    // Bent at four points along it (a thread curls), and
++                    // only part of the way along now and then (frayed).
++                    let cut = 0.55 + 0.45 * noise::hash2(id.0, id.1, s ^ salt ^ 0x7b);
++                    let pts: Vec<[f32; 2]> = (0..=4)
++                        .map(|q| {
++                            let t = q as f32 / 4.0 * cut;
++                            bend([e0[0] + ex * t, e0[1] + ez * t])
++                        })
++                        .collect();
++                    for j in 0..pts.len() - 1 {
+                         tones.ribbon(tone, pts[j], pts[j + 1], w, lift, s);
+                     }
+                 }
+@@ -2145,15 +2116,16 @@ fn lace_web(f: &Field, k: f32, tones: &mut Tones, water: &mut geo::MeshBuilder)
+     }
+ }
+ 
+-/// The lace and the streaks behind the fresh patch, as ribbons along the
+-/// zero lines of two warped noises: long, sinuous crest lines (stretched
+-/// across the view, bent by the warp) and a finer net of lace hugging them.
+-/// A crest line swells into a bright clump here and there and breaks off
+-/// in gaps, more and more further back, until only faint, broken hairlines
+-/// are left; widths are in screen pixels of the laid-out view, so a strand
+-/// is as thin seen across as seen along.
++/// The last of the foam, behind the lace web: faint, thin, broken lines
++/// along the zero lines of two warped noises: long, sinuous crest lines
++/// (stretched across the view, bent by the warp) and a finer net of lace
++/// hugging them. They grow out of the lace web from about 7 m back, a
++/// pixel to three wide and grey (the water shows through them), and break
++/// off in gaps more and more further back until they fade out at `reach`;
++/// widths are in screen pixels of the laid-out view, so a strand is as thin
++/// seen across as seen along. One layer: never over the lace web.
+ fn strands(f: &Field, k: f32, tones: &mut Tones) {
+-    let d0 = 3.0;
++    let d0 = 6.5;
+     if f.lace <= 0.0 || d0 + 1.0 >= f.reach {
+         return;
+     }
+@@ -2240,40 +2212,45 @@ fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
+         return;
+     }
+     let (wx, wz) = f.warp(x, z);
+-    // They grow out of the fresh patch as it breaks up.
+-    let grow = smoothstep(3.0, 4.8, d);
++    // They grow out of the lace web as it thins out.
++    let grow = smoothstep(6.5, 8.5, d);
+     let fade = 1.0 - smoothstep(f.reach - 14.0, f.reach, d);
+     let (w, dens) = if kind == Kind::Lace {
+         // The lace only close to a crest line.
+         let near = 1.0 - smoothstep(0.1, 0.3, f.crest(wx, wz).abs());
+-        let gap = (0.16 - 0.005 * d) - fbm(wx * 0.4, wz * 0.75, s ^ 0x53, 2);
++        let gap = (0.1 - 0.005 * d) - fbm(wx * 0.4, wz * 0.75, s ^ 0x53, 2);
+         let on = smoothstep(0.0, 0.1, gap);
+-        let w = (1.6 + 2.4 * fbm(wx * 0.6, wz * 1.0, s ^ 0x52, 2).max(0.0))
++        let w = (1.0 + 1.4 * fbm(wx * 0.6, wz * 1.0, s ^ 0x52, 2).max(0.0))
+             * near
+             * on
+-            * (1.0 - smoothstep(14.0, 28.0, d));
+-        (w, (0.5 - 0.15 * smoothstep(6.0, 20.0, d)) * fade)
++            * (1.0 - smoothstep(14.0, 24.0, d));
++        (w, (0.45 - 0.15 * smoothstep(8.0, 20.0, d)) * fade)
+     } else {
+         let clump = smoothstep(0.05, 0.45, fbm(wx * 0.35, wz * 0.7, s ^ 0x44, 3))
+             * (1.0 - smoothstep(12.0, 30.0, d));
+         let side = kind == Kind::Side;
+         let gap = f.crest_gap(wx, wz, d)
++            - 0.08
+             - if side {
+                 0.12 + 0.25 * fbm(wx * 0.3, wz * 0.6, s ^ 0x45, 2)
+             } else {
+                 0.0
+             };
+-        let on = smoothstep(0.0, 0.12, gap - 0.006 * (d - 15.0).max(0.0));
+-        if side && d > 20.0 {
++        // Broken into pieces along its length too (a few to a few tens of
++        // centimetres apart, longer further back).
++        let beads = fbm(wx * 2.5, wz * 4.0, s ^ 0x4b, 2);
++        let on = smoothstep(0.0, 0.12, gap - 0.006 * (d - 15.0).max(0.0))
++            * smoothstep(-0.25, 0.05, beads);
++        if side && d > 16.0 {
+             return;
+         }
+-        let w = (2.6 + 5.0 * clump)
+-            * (1.0 - 0.4 * smoothstep(16.0, 45.0, d))
++        let w = (1.2 + 1.8 * clump)
++            * (1.0 - 0.35 * smoothstep(14.0, 45.0, d))
+             * on
+-            * if side { 0.55 } else { 1.0 };
++            * if side { 0.6 } else { 1.0 };
+         (
+             w,
+-            (0.6 + 0.4 * clump)
++            (0.6 + 0.3 * clump)
+                 * (1.0 - 0.45 * smoothstep(8.0, 40.0, d))
+                 * fade
+                 * (0.6 + 0.4 * on)
+@@ -2281,22 +2258,12 @@ fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
+         )
+     };
+     let w = w * grow * f.lace;
+-    // No thin lines in the middle distance (the lace web is the lace there:
+-    // only bright clumps); only far back, where the last lines fade out, a pixel or two.
+-    if w < 0.8 + 3.4 * (1.0 - smoothstep(13.0, 21.0, d)) {
++    if w < 0.7 {
+         return;
+     }
+     let lift = 0.0015 + 0.00025 * d;
+-    // Mostly a grey, thin film the water shows through; a lighter core in
+-    // the nearer clumps only.
+-    if w > 3.5 && dens >= 0.55 && d < 18.0 {
+-        if let Some(t) = Tones::tone_of(dens * 0.35) {
+-            tones.ribbon(t, a, b, w, lift, s);
+-        }
+-        if let Some(t) = Tones::tone_of(dens * 0.8) {
+-            tones.ribbon(t, a, b, w * 0.5, lift + 0.0008 + 0.0001 * d, s);
+-        }
+-    } else if let Some(t) = Tones::tone_of(dens * 0.55) {
++    // A grey, thin line the water shows through.
++    if let Some(t) = Tones::tone_of(dens * 0.4) {
+         tones.ribbon(t, a, b, w, lift, s);
+     }
+ }
+@@ -2325,30 +2292,14 @@ pub fn make(v: &Values, seed: u32) -> Output {
+             &|x, z| f.at(x, z),
+             (0.0, 0.0),
+         );
+-        f.holes(true, k, &mut tones, &mut holes);
++        f.holes(k, &mut tones, &mut holes);
+         f.medium.discs(&f, &mut holes, &mut tones);
+         if k > 0.75 {
+             f.small.discs(&f, &mut holes, &mut tones);
+         }
+         f.glints(k, &mut glints);
+     }
+-    if f.lace > 0.0 && BAND_START < f.reach {
+-        // The lace ribbons: rows about 5 pixels apart, just over the
+-        // patch where they cross it.
+-        let mut ds = vec![BAND_START];
+-        while let Some(&d) = ds.last().filter(|&&d| d < BAND_END.min(f.reach)) {
+-            ds.push((d + (5.0 * px(d).1 / k).max(0.005)).min(BAND_END.min(f.reach)));
+-        }
+-        tones.grid(
+-            &f,
+-            &ds,
+-            ((210.0 * k).round() as usize).max(16),
+-            &|x, z| f.band(x, z),
+-            (0.0003, 0.0001),
+-        );
+-        f.holes(false, k, &mut tones, &mut holes);
+-    }
+-    lace_web(&f, k, &mut tones, &mut holes);
++    lace_web(&f, k, &mut tones);
+     strands(&f, k, &mut tones);
+     let mut sheet = sea(f.half, v.density(), seed);
+     geo::merge(&mut sheet, &holes.finish());

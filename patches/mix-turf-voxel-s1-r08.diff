@@ -1,0 +1,553 @@
+diff --git a/crates/evani-grass/shaders/grass_common.wgsl b/crates/evani-grass/shaders/grass_common.wgsl
+index 5564a1d43d3a8df6318c21c810e9831ce8de11a5..39e531c281c9fb7914b0eb8628c045c7a3666bcd 100644
+--- a/crates/evani-grass/shaders/grass_common.wgsl
++++ b/crates/evani-grass/shaders/grass_common.wgsl
+@@ -66,6 +66,10 @@ struct Patch {
+     // height grid: first word in `ground`, samples a side (0: flat),
+     // its top over the ground height; the voxel style's edge light (0: off)
+     hf: vec4<f32>,
++    // the voxel style's columns: how even their heights are (0: as before),
++    // how much lighter and yellower the higher ones are and darker the lower
++    // (0: off), between world heights lo and hi (m)
++    vox: vec4<f32>,
+ };
+ 
+ struct Sim {
+diff --git a/crates/evani-grass/shaders/grass_cs.wgsl b/crates/evani-grass/shaders/grass_cs.wgsl
+index d2e144827ad386b9d01f821a5508ed074c272232..1d735034d268af12a0a3431ae5d6d5a50714e061 100644
+--- a/crates/evani-grass/shaders/grass_cs.wgsl
++++ b/crates/evani-grass/shaders/grass_cs.wgsl
+@@ -687,8 +687,22 @@ fn cs_blades(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg
+         // even, low texture before the blocks end.
+         let hr = rnd(&s);
+         let fade = smoothstep(sim.lod.x * 0.5, far_d, dr);
+-        len = kd.shape.x * (0.3 + 1.3 * hr * hr) * (1.0 - 0.55 * fade);
++        // (The patch's evenness: towards 1 every column about the kind's
++        // height, within a tenth of it, so the ground's own shape reads.)
++        let ev = clamp(pa.vox.x, 0.0, 1.0);
++        len = kd.shape.x * mix(0.3 + 1.3 * hr * hr, 0.9 + 0.2 * hr, ev) * (1.0 - 0.55 * fade);
+         len = max(round(len / step), 1.0) * step;
++        // The patch's height light (0: off): a column whose top stands
++        // higher between the patch's two heights lighter and yellower, a
++        // lower one darker, as a mound's top catches the light and its
++        // hollows fall into shade.
++        if (pa.vox.y > 0.0) {
++            let lift = clamp((root.y + len - pa.vox.z) / max(pa.vox.w - pa.vox.z, 1e-4), 0.0, 1.0);
++            let k = clamp(pa.vox.y, 0.0, 1.0) * (lift * 2.0 - 1.0);
++            let hl = max(vec3<f32>(1.0 + 0.42 * k, 1.0 + 0.3 * k, 1.0 + 0.08 * k), vec3<f32>(0.2));
++            tipc = tipc * hl;
++            rootc = rootc * hl;
++        }
+         bw = vx * (0.56 + 0.34 * rnd(&s));
+         yaw = 0.0;
+         p1 = vec3<f32>(0.0, len / 3.0, 0.0);
+diff --git a/crates/evani-grass/shaders/grass_draw.wgsl b/crates/evani-grass/shaders/grass_draw.wgsl
+index 84e762361ff997b67aeffe73a977ef903110ed00..db610b99620998ed35d27f81ebe53368737e36c9 100644
+--- a/crates/evani-grass/shaders/grass_draw.wgsl
++++ b/crates/evani-grass/shaders/grass_draw.wgsl
+@@ -288,14 +288,18 @@ fn fs_voxel(in: BladeOut) -> vec4<f32> {
+     var c = alb * (sky * ao + lc * ndl * sun_ao * ao * side_k) + bounce * ao + lc * spec;
+     // The patch's edge light (0: off): the top's rim and the upright corners
+     // lighter, a band a seventh of the voxel wide, as a bevelled cube's edges
+-    // catch the light.
++    // catch the light; down a side, each cube of the column (on the voxel
++    // grid's own heights) its top edge lighter and its foot a thin shade, so
++    // a column reads as cubes stacked.
+     if (in.lit.x > 0.0) {
+         let vx = max(sim.stamps_n.y, 1e-4);
+         let d = abs(in.world.xz - (floor(in.world.xz / vx) + 0.5) * vx);
+         let w = vx * 0.14;
+         let rim = 1.0 - smoothstep(0.0, w, in.lit.y - max(d.x, d.y));
+         let lip = max(1.0 - smoothstep(0.0, w, (1.0 - t) * in.info.z), 1.0 - smoothstep(0.0, w, in.lit.y - min(d.x, d.y)));
+-        c = c * (1.0 + 0.6 * in.lit.x * mix(lip, rim, up));
++        let fy = fract(in.world.y / vx);
++        let ring = smoothstep(0.84, 0.98, fy) * 0.8 - (1.0 - smoothstep(0.0, 0.1, fy)) * 0.5;
++        c = c * max(1.0 + 0.6 * in.lit.x * (mix(lip, rim, up) + ring * (1.0 - up)), 0.2);
+     }
+     // Far off the blocks hand over to the sward as one surface (the carpet's
+     // own colour and light), so no line shows where they end.
+diff --git a/crates/evani-grass/src/plan.rs b/crates/evani-grass/src/plan.rs
+index 4123770cc80ca36149baf01f232a6a0cad641f3a..e32cf83b428f45c3e130caf660a375f7c44f4218 100644
+--- a/crates/evani-grass/src/plan.rs
++++ b/crates/evani-grass/src/plan.rs
+@@ -19,7 +19,7 @@ pub const JOB: u32 = 64;
+ /// Largest full-density blade count of one tile (16 bits in a job).
+ pub const MAX_TILE_BLADES: u32 = 65_535;
+ /// Words of the generation uniform (`struct Sim`).
+-pub const SIM_WORDS: usize = 644;
++pub const SIM_WORDS: usize = 708;
+ /// Words of one draw uniform (`struct View`).
+ pub const VIEW_WORDS: usize = 48;
+ /// Bytes of one generated blade (5 x vec4).
+@@ -416,7 +416,7 @@ pub mod at {
+     pub const KINDS: usize = 212;
+     pub const KIND_WORDS: usize = 60;
+     pub const PATCHES: usize = 452;
+-    pub const PATCH_WORDS: usize = 12;
++    pub const PATCH_WORDS: usize = 16;
+ }
+ 
+ impl Default for Sim {
+@@ -465,6 +465,7 @@ impl Sim {
+         self.put(base, &[p.min[0], p.min[1], p.max[0], p.max[1]]);
+         self.put(base + 4, &[p.ground_y, p.feather, p.kind as u32 as f32, p.density]);
+         self.put(base + 8, &[ground_at as f32, ground_n as f32, p.relief, p.edge]);
++        self.put(base + 12, &[p.even, p.rise[0], p.rise[1], p.rise[2]]);
+     }
+ 
+     /// Stamp `i` (two vec4s).
+diff --git a/crates/evani-procedural-lib/src/turf.rs b/crates/evani-procedural-lib/src/turf.rs
+index 038b35caa674c2f474992a3bf631849cd9a102a7..11f0a565b433b3b94bd454c78d9785677a883c53 100644
+--- a/crates/evani-procedural-lib/src/turf.rs
++++ b/crates/evani-procedural-lib/src/turf.rs
+@@ -10,23 +10,27 @@
+ //!   cube tones ([`crate::soil::voxel::TONES`], the top's dry-to-dark browns,
+ //!   the cut's muted ones), laid as the turf's slab: a square of cubes on the
+ //!   short grass's own voxel grid, `DEPTH` cubes deep, its cut sides straight,
+-//!   its top rising in broad, gentle swells under the sward and, where it is
+-//!   worn bare, a few cubes raised or sunk half a cube with specks of moss
+-//!   ([`voxel::ground`]); every cube of the cut sides and the worn soil a
++//!   its top rising in broad cushions under the sward ([`voxel::CUSHIONS`])
++//!   and, where it is worn bare, open and flat, a rare cube raised half a
++//!   cube and a few specks of moss ([`voxel::ground`]); every cube of the cut
++//!   sides and the worn soil a
+ //!   face of one tone, bevelled and set a little in or out so each cube reads
+ //!   on its own, the top's ramp a red-brown topsoil ([`voxel::TOP_TINT`]), the
+ //!   cut's a warm mid brown ([`voxel::TINT`]);
+ //! * the grass is the library's short grass in its Voxel recipe
+ //!   ([`crate::wrapped::short_grass_recipe`], column 82), drawn by evani-grass
+ //!   and laid at the turf's scale ([`voxel::grass_recipe`]: the soil's cube
+-//!   as its voxel, a low sward of one to three cubes, one olive hue varying
+-//!   mostly in lightness, its cubes' edges catching the light): its columns
+-//!   stand in clumps on the slab's top, rising over its cushions, and the
+-//!   composer's scattered copies (`compose::assemble` over the patch, the
+-//!   link's density and scale) say where the sward grows, with the soil worn
+-//!   open in separate ragged strips of mixed size and direction spread over
+-//!   the whole top, low stragglers at their edges; along most of the rim its
+-//!   tufts lip over the cut and hang a cube or two down it.
++//!   as its voxel, one olive hue varying mostly in lightness), its columns
++//!   even (evani-grass's patch `even`, [`voxel::EVEN`]) and set into the
++//!   soil in rounded clumps, so the sward reads as small cushions of cubes
++//!   rising over the ground's own, each cube's edges catching the light and
++//!   the cushions' tops lighter and yellower, the hollows darker (its `rise`,
++//!   [`voxel::RISE`]); the composer's scattered copies (`compose::assemble`
++//!   over the patch, the link's density and scale) say where the sward grows,
++//!   with the soil worn open in one main patch front-centre right
++//!   ([`voxel::OPEN`]) and smaller ragged strips round it, low stragglers at
++//!   their edges; the sward falls away over the last two cells before the
++//!   cut, and along most of the rim its tufts hang one to two cubes down it.
+ //!
+ //! [`voxel::soil`] is the mesh (what `commons stats` counts for `mix-turf` in
+ //! `WK08`), [`voxel::tops`] the soil's top over each cell and
+@@ -121,10 +125,10 @@ pub mod voxel {
+     pub const BURY: f32 = -1.0;
+     /// The cut sides' soil: the loam's cut tones multiplied by this (linear
+     /// red, green, blue), a warm mid brown.
+-    pub const TINT: [f32; 3] = [1.23, 1.23, 1.01];
++    pub const TINT: [f32; 3] = [1.28, 1.32, 1.25];
+     /// The top's worn soil: the loam's top tones multiplied by this (linear),
+     /// a deeper red-brown than the cut, the dry topsoil under the key light.
+-    pub const TOP_TINT: [f32; 3] = [1.28, 1.3, 1.0];
++    pub const TOP_TINT: [f32; 3] = [1.05, 1.18, 0.85];
+     /// A bevelled cube's face: how far its middle stands in from the cube's
+     /// edges (a share of the cube); the bevels between catch and lose the
+     /// light, so each cube of the cut and the worn soil reads on its own.
+@@ -135,6 +139,14 @@ pub mod voxel {
+     /// The grass's edge light (evani-grass's patch `edge`): its columns' top
+     /// rims and corners a little lighter.
+     pub const EDGE: f32 = 0.6;
++    /// How even the grass's columns are (evani-grass's patch `even`): nearly
++    /// all the recipe's height, a half-cube over or under now and then, so
++    /// the sward's clumps and the ground's cushions shape it.
++    pub const EVEN: f32 = 0.85;
++    /// The grass's height light (evani-grass's patch `rise`): how much
++    /// lighter and yellower the columns on the cushions' tops are, and darker
++    /// in the hollows between.
++    pub const RISE: f32 = 1.0;
+     /// The moss specks on the worn soil (sRGB).
+     pub const MOSS: [u8; 3] = [72, 86, 24];
+     /// The paint bin the moss specks are drawn in (after the loam's twenty
+@@ -179,10 +191,13 @@ pub mod voxel {
+         let s = SEED ^ (side * 0x101);
+         let patch = noise::value2(u / 3.0 + 1.3, v / 3.0 - 2.1, s ^ 0x10a1) * 0.6 + noise::value2(u / 8.0 - 4.7, v / 8.0 + 0.9, s ^ 0x20b2) * 0.4;
+         let r = hash3(a, b, side as i32, s ^ 0x30c3);
++        if side == 0 {
++            // The worn top: evenly lit dry soil, its cubes a fine step apart,
++            // none of the ramp's near-black darks.
++            return ((patch - 0.5) * 4.0 + 4.9 + (r - 0.5) * 2.4).round().clamp(3.0, 8.0) as usize;
++        }
+         // The cut's cubes differ more, one from the next, than the top's.
+-        let grain = if side == 0 { 3.0 } else { 4.6 };
+-        let t = ((patch - 0.5) * 7.0 + 4.6 + (r - 0.5) * grain).round().clamp(0.0, 9.0) as usize;
+-        if side == 0 { t } else { t + 10 }
++        ((patch - 0.5) * 7.0 + 4.6 + (r - 0.5) * 4.6).round().clamp(0.0, 9.0) as usize + 10
+     }
+ 
+     /// A quad `a b c d` (in order round it) facing `n`, wound so its front is
+@@ -260,7 +275,8 @@ pub mod voxel {
+             }
+         }
+         // The steps: a cell's side over a lower neighbour, from the
+-        // neighbour's top up to its own, a shade under its top's tone.
++        // neighbour's top up to its own, in its top's tone (the light alone
++        // shades it, never a near-black edge).
+         for z in 0..n {
+             for x in 0..n {
+                 let r = rise(x, z).unwrap_or(0);
+@@ -280,7 +296,7 @@ pub mod voxel {
+                         let (a0, a1) = (at(x), at(x + 1));
+                         [[a0, y0, p], [a1, y0, p], [a1, y1, p], [a0, y1, p]]
+                     };
+-                    if let Some(m) = bins.get_mut(tone(x, z, 0).saturating_sub(1)) {
++                    if let Some(m) = bins.get_mut(tone(x, z, 0)) {
+                         quad(m, q, normal);
+                     }
+                 }
+@@ -304,20 +320,21 @@ pub mod voxel {
+ 
+     /// The short grass's Voxel recipe as the turf lays it: the part's own
+     /// list ([`crate::wrapped::short_grass_recipe`], column 82) with the
+-    /// turf's scale and tint set over it: the soil's cube as its voxel, a low
+-    /// sward one to three cubes high, a column a cube wide, denser for the
++    /// turf's scale and tint set over it: the soil's cube as its voxel,
++    /// columns about two and a half cubes (laid [`EVEN`]), a column a cube
++    /// wide, denser for the
+     /// smaller cube, the greens one olive hue that varies mostly in lightness
+     /// (clump to clump and blade to blade), deep shade at the columns' feet.
+     pub fn grass_recipe() -> Vec<(&'static str, ParamValue)> {
+         use ParamValue::{Color, F32};
+         let laid: [(&'static str, ParamValue); 17] = [
+             ("material.grass.voxel", F32(CUBE)),
+-            ("material.grass.lawn.height", F32(0.05)),
++            ("material.grass.lawn.height", F32(0.065)),
+             ("material.grass.lawn.height_var", F32(0.55)),
+             ("material.grass.lawn.width", F32(CUBE)),
+             ("material.grass.lawn.density", F32(520.0)),
+-            ("material.grass.lawn.root", Color([0.06, 0.085, 0.011])),
+-            ("material.grass.lawn.tip", Color([0.28, 0.33, 0.055])),
++            ("material.grass.lawn.root", Color([0.09, 0.115, 0.016])),
++            ("material.grass.lawn.tip", Color([0.245, 0.29, 0.046])),
+             ("material.grass.lawn.dry", Color([0.36, 0.4, 0.06])),
+             ("material.grass.lawn.dryness", F32(0.03)),
+             ("material.grass.lawn.soil", Color([0.03, 0.05, 0.007])),
+@@ -327,7 +344,7 @@ pub mod voxel {
+             ("material.grass.lawn.patch_hue", F32(0.0)),
+             ("material.grass.lawn.clump_tone", F32(1.0)),
+             ("material.grass.lawn.root_dark", F32(0.3)),
+-            ("material.grass.ao", F32(0.8)),
++            ("material.grass.ao", F32(0.55)),
+         ];
+         let mut r = crate::wrapped::short_grass_recipe(super::VOXEL);
+         for (name, v) in laid {
+@@ -339,6 +356,16 @@ pub mod voxel {
+         r
+     }
+ 
++    /// The world heights (m) the grass's height light ([`RISE`]) runs
++    /// between over a slab `depth` cubes deep laid by `lay`: from half a
++    /// cube under the set depth (a hollow's low tips and the rim's tufts hung
++    /// over the cut darker than the clumps) to a clump's middle on a
++    /// cushion's top.
++    pub fn rise_band(depth: usize, lay: Lay) -> [f32; 2] {
++        let base = depth.clamp(1, 20) as f32 * CUBE;
++        [base - CUBE * 0.5, base + lay.swell.max(0.0) * 0.8 + CUBE * 2.5]
++    }
++
+     /// How far the grass's patch reaches each way from the centre (m): the
+     /// slab's top and the ring of one cube round it, where the rim's tufts
+     /// hang over the cut.
+@@ -415,7 +442,8 @@ pub mod voxel {
+         /// reaches add up into one connected sward.
+         pub radius: f32,
+         /// How much of the ground is worn bare: twelve times it is the
+-        /// number of worn strips, spread over the whole top (0..1).
++        /// number of worn patches (the main one and the strips), spread over
++        /// the whole top (0..1).
+         pub wear: f32,
+         /// How deep the columns are set into the soil (m): only their tips
+         /// show.
+@@ -438,7 +466,7 @@ pub mod voxel {
+ 
+     impl Default for Lay {
+         fn default() -> Self {
+-            Self { radius: 0.6, wear: 0.67, sink: 0.014, mound: 0.014, patch: 0.42, swell: 0.0825, drape: 0.85 }
++            Self { radius: 0.6, wear: 0.58, sink: 0.014, mound: 0.014, patch: 0.42, swell: 0.0825, drape: 0.85 }
+         }
+     }
+ 
+@@ -467,9 +495,16 @@ pub mod voxel {
+ 
+     /// The sward's cushions: each one's middle (plan x, z, m), reach (m)
+     /// and height against the lay's `swell`: as the reference view shows
+-    /// them, the largest at its right, one at its back, a low one in front
+-    /// of the middle.
+-    pub const CUSHIONS: [([f32; 2], f32, f32); 3] = [([0.47, -0.58], 0.4, 1.0), ([-0.25, -0.58], 0.34, 0.8), ([0.2, 0.2], 0.3, 0.5)];
++    /// them, the largest at its right behind the main worn patch, one at its
++    /// back, one in front of the middle, one at the left and a lower one at
++    /// the back-left, with hollows between.
++    pub const CUSHIONS: [([f32; 2], f32, f32); 5] =
++        [([0.34, -0.38], 0.38, 1.0), ([-0.22, -0.58], 0.34, 0.9), ([0.22, 0.3], 0.28, 0.65), ([-0.58, 0.4], 0.3, 0.7), ([-0.62, -0.42], 0.26, 0.55)];
++
++    /// The main worn patch, as the reference view shows it, front-centre
++    /// right: its middle (plan x, z, m), half its length and width (m) and
++    /// the way it runs (radians from +x); the other strips are laid round it.
++    pub const OPEN: ([f32; 2], [f32; 2], f32) = ([0.44, 0.0], [0.28, 0.19], 0.12);
+ 
+     /// The ground's swell at (`x`, `z`) (m, before it is rounded to
+     /// half-cubes): the rounded cushions ([`CUSHIONS`]) and a gentle roll of
+@@ -489,12 +524,14 @@ pub mod voxel {
+         s * rim * lay.swell.max(0.0)
+     }
+ 
+-    /// The worn strips: `wear` x 12 of them, each about `patch` long and a
+-    /// third to under half as wide, running along, across or diagonally,
+-    /// spread over the whole top with sward between them: from a jittered
+-    /// grid of places off the cushions, the first where the composer's
+-    /// copies left the sward thinnest, each next the place farthest from the
+-    /// strips already worn, a strip only where it stays clear of them all.
++    /// The worn patches: `wear` x 12 of them, the first the main open patch
++    /// ([`OPEN`], its size against `patch`'s 0.42 m), the others strips each
++    /// about `patch` long and a third to under half as wide, running along,
++    /// across or diagonally, spread over the whole top with sward between
++    /// them: from a jittered grid of places off the cushions, the first where
++    /// the composer's copies left the sward thinnest, each next the place
++    /// farthest from the patches already worn, a strip only where it stays
++    /// clear of them all.
+     pub fn spots(tufts: &[Instance], lay: Lay) -> Vec<Spot> {
+         const K: i32 = 13;
+         let count = (lay.wear.clamp(0.0, 1.0) * 12.0).round() as usize;
+@@ -516,7 +553,7 @@ pub mod voxel {
+             }
+         }
+         let strip = |c: [f32; 2], id: u32| {
+-            let len = size * 0.5 * (0.55 + 0.75 * hash3(id as i32, 0, 21, SCATTER_SEED));
++            let len = size * 0.5 * (0.6 + 0.5 * hash3(id as i32, 0, 21, SCATTER_SEED));
+             let wide = len * (0.3 + 0.18 * hash3(id as i32, 1, 21, SCATTER_SEED));
+             // Along, across, or one of the diagonals, a little off true.
+             let way = (hash3(id as i32, 2, 21, SCATTER_SEED) * 4.0).floor().min(3.0);
+@@ -537,15 +574,19 @@ pub mod voxel {
+             (dx * dx + dz * dz).sqrt() - reach(a, dx, dz) - reach(b, dx, dz)
+         };
+         let mut out: Vec<Spot> = Vec::new();
++        if count > 0 {
++            let k = size / 0.42;
++            out.push(Spot { centre: OPEN.0, half: [OPEN.1[0] * k, OPEN.1[1] * k], angle: OPEN.2, id: K as u32 * K as u32 });
++        }
+         while out.len() < count && !places.is_empty() {
+-            // The thinnest sward first, then the farthest from the worn.
++            // The farthest from the worn, then the thinnest sward.
+             let pick = places
+                 .iter()
+                 .enumerate()
+                 .map(|(k, (c, thick, id))| {
+                     let s = strip(*c, *id);
+                     let far = out.iter().map(|o| gap(o, &s)).fold(SIDE, f32::min);
+-                    (k, if out.is_empty() { -thick } else { far - 0.02 * thick })
++                    (k, far - 0.02 * thick)
+                 })
+                 .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+             let Some((k, _)) = pick else { break };
+@@ -614,10 +655,11 @@ pub mod voxel {
+     }
+ 
+     /// The sward's clumps at cell (`i`, `j`), in half-cube steps against the
+-    /// set sink: the clumps' middles a step up (their columns' feet at the
+-    /// soil's top), their rims as set, and between them a step or two down,
+-    /// so tall columns stand ringed by low tips (clumps a few cubes across,
+-    /// one round a jittered point every five cells).
++    /// set sink: each clump a low rounded cushion of even columns, its middle
++    /// a step up (their feet at the soil's top), falling away a step at a
++    /// time to its rim two steps down, so short tips ring the taller middle
++    /// and the clumps meet in shallow hollows (clumps a handful of cubes
++    /// across, one round a jittered point every five cells).
+     fn clump(i: i32, j: i32) -> i32 {
+         const S: i32 = 5;
+         let (gi, gj) = (i.div_euclid(S), j.div_euclid(S));
+@@ -626,20 +668,14 @@ pub mod voxel {
+             for a in gi - 1..=gi + 1 {
+                 let cx = (a as f32 + 0.5 + (hash3(a, b, 61, SCATTER_SEED) - 0.5) * 0.8) * S as f32;
+                 let cz = (b as f32 + 0.5 + (hash3(a, b, 62, SCATTER_SEED) - 0.5) * 0.8) * S as f32;
+-                let reach = 1.3 + 1.6 * hash3(a, b, 63, SCATTER_SEED);
++                let reach = 2.2 + 1.4 * hash3(a, b, 63, SCATTER_SEED);
+                 let d = ((i as f32 + 0.5 - cx).powi(2) + (j as f32 + 0.5 - cz).powi(2)).sqrt() / reach;
+                 best = best.min(d);
+             }
+         }
+-        if best < 0.5 {
+-            1
+-        } else if best < 1.0 {
+-            0
+-        } else if best < 1.6 {
+-            -1
+-        } else {
+-            -2
+-        }
++        // A rounded dome: 1 - 3.5 d², in whole steps, never under the
++        // hollows' two steps down.
++        ((1.0 - 3.5 * best * best).round() as i32).max(-2)
+     }
+ 
+     /// The turf's ground laid by `lay`: the composer's copies of the short
+@@ -661,12 +697,12 @@ pub mod voxel {
+             let w = worn(x, z, &spots);
+             let step = STEP;
+             if w < 0.0 {
+-                // Worn soil: a few cubes raised or sunk half a cube, a few
+-                // specks of moss.
++                // Worn soil: open and flat, a rare cube raised half a cube,
++                // a few specks of moss.
+                 let h = hash3(i as i32, j as i32, 31, SCATTER_SEED);
+-                let relief = if rim { 0 } else if h < 0.13 { 1 } else if h < 0.22 { -1 } else { 0 };
++                let relief = i32::from(!rim && h < 0.035);
+                 g.rise[k] = swell + relief;
+-                g.moss[k] = relief >= 0 && hash3(i as i32, j as i32, 32, SCATTER_SEED) < 0.08;
++                g.moss[k] = relief == 0 && hash3(i as i32, j as i32, 32, SCATTER_SEED) < 0.035;
+                 continue;
+             }
+             g.rise[k] = swell;
+@@ -689,7 +725,15 @@ pub mod voxel {
+                 0.0
+             };
+             let mound = (lift * lay.mound.clamp(0.0, lay.sink.max(0.0)) / step).round() * step;
+-            g.sward[k] = Some(edge + clump(i as i32, j as i32) as f32 * step + mound);
++            // The sward falls away over the last two cells before the cut, so
++            // its tufts stay low and round where they meet it.
++            let e = i.min(j).min(n - 1 - i).min(n - 1 - j);
++            let lip = match e {
++                0 => -2.0 * step,
++                1 => -step,
++                _ => 0.0,
++            };
++            g.sward[k] = Some(edge + lip + clump(i as i32, j as i32) as f32 * step + mound);
+         }
+         g
+     }
+@@ -739,8 +783,11 @@ pub mod voxel {
+                 if run > lay.drape.clamp(0.0, 1.0) {
+                     return BURY;
+                 }
+-                let drop = if hash3(along, side, 42, SCATTER_SEED) < 0.2 { 2.0 } else { 1.0 };
+-                top - drop * CUBE
++                // (Hung one to two cubes down the cut, so a tuft stands a
++                // cube or so over the rim.)
++                let h = hash3(along, side, 42, SCATTER_SEED);
++                let drop = if h < 0.3 { 2.0 } else if h < 0.8 { 3.0 } else { 4.0 };
++                top - drop * STEP
+             })
+             .collect();
+         let n = n.clamp(2, 129);
+@@ -1116,8 +1163,9 @@ mod voxel_tests {
+ 
+     /// The top follows the ground: every cell's top at the set depth and its
+     /// rise (a worn cube's bevelled face a little proud of it); the rim level
+-    /// with the cut; cushions two cubes and more high under the sward; a few
+-    /// worn cubes sunk.
++    /// with the cut; cushions two cubes and more high under the sward; the
++    /// worn soil open and flat, none of its cubes sunk and only a rare one
++    /// raised.
+     #[test]
+     fn turf_tops_follow_the_ground() {
+         let g = ground(Lay::default());
+@@ -1136,19 +1184,28 @@ mod voxel_tests {
+             }
+         }
+         let swelled = g.rise.iter().zip(&g.sward).filter(|(r, s)| **r >= 4 && s.is_some()).count();
+-        let sunk = g.rise.iter().filter(|r| **r < 0).count();
+-        println!("turf-rise swelled={swelled} sunk={sunk} top={}", g.rise.iter().max().unwrap_or(&0));
++        let bare: Vec<usize> = (0..CELLS * CELLS).filter(|k| g.sward[*k].is_none()).collect();
++        // A worn cell raised over its own swell (its neighbours' rise, the
++        // cushions' slope, is never more than a step apart).
++        let raised = bare.iter().filter(|k| {
++            let (i, j) = ((**k % CELLS) as i32, (**k / CELLS) as i32);
++            let r = g.rise[**k];
++            [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().all(|(di, dj)| g.rise(i + di, j + dj).is_none_or(|n| n < r))
++        });
++        let raised = raised.count();
++        println!("turf-rise swelled={swelled} raised={raised} of {} worn, top={}", bare.len(), g.rise.iter().max().unwrap_or(&0));
+         assert!(swelled > CELLS * CELLS / 40, "cushions under the sward: {swelled}");
+-        assert!(sunk > 10, "a few worn cubes sunk: {sunk}");
+-        assert!(g.rise.iter().all(|r| (-1..=7).contains(r)));
++        assert!(raised * 15 < bare.len(), "the worn soil open and flat: {raised} of {} raised", bare.len());
++        assert!(g.rise.iter().all(|r| (0..=7).contains(r)), "no cube sunk");
+     }
+ 
+     /// The composer lays the grass's copies from the mix's own link, and the
+     /// sward covers most of the soil, worn open in six to nine separate
+-    /// strips large enough to read, spread over the top (some in each third
+-    /// of the view, left to right), about a seventh of the top in all, with no column left
+-    /// standing in them; on the ring round the slab most of the rim's tufts
+-    /// hang down the cut, never over the rim's top.
++    /// patches large enough to read, spread over the top (some in each third
++    /// of the view, left to right), about a sixth of the top in all, with no
++    /// column left standing in them: one main open patch at least twice the
++    /// next, the others strips; on the ring round the slab most of the rim's
++    /// tufts hang down the cut, never over the rim's top.
+     #[test]
+     fn turf_sward_covers_most_and_leaves_bare_strips() {
+         let tufts = tufts(0.0);
+@@ -1159,16 +1216,18 @@ mod voxel_tests {
+         let strips = spots(&tufts, Lay::default());
+         println!("turf-cover {c:.3} copies {}", tufts.len());
+         println!("turf-openings {open:?}");
+-        assert!((0.82..0.9).contains(&c), "cover {c}");
++        assert!((0.8..0.88).contains(&c), "cover {c}");
+         let big = open.iter().filter(|n| **n >= 20).count();
+-        assert!((6..=9).contains(&big), "{big} bare strips that read: {open:?}");
++        assert!((6..=9).contains(&big), "{big} bare patches that read: {open:?}");
++        assert!(open.len() >= 2 && open[0] >= 2 * open[1], "one main open patch: {open:?}");
++        assert_eq!(strips.first().map(|s| s.centre), Some(OPEN.0), "the main patch first");
+         // Some worn in each third of the view, left to right (along x - z).
+         for third in 0..3 {
+             let lo = -1.0 + third as f32 * 2.0 / 3.0;
+             let n = strips.iter().filter(|s| (lo..lo + 2.0 / 3.0).contains(&((s.centre[0] - s.centre[1]) / SIDE))).count();
+             assert!(n > 0, "a strip in the view's third {third}: {strips:?}");
+         }
+-        assert!(strips.iter().all(|s| s.half[0] >= s.half[1] * 2.0), "strips, longer than wide");
++        assert!(strips.iter().skip(1).all(|s| s.half[0] >= s.half[1] * 2.0), "strips, longer than wide");
+         assert!(strips.iter().any(|s| (s.angle.sin() * s.angle.cos()).abs() > 0.3), "some run diagonally");
+         let tops = tops(&soil(DEPTH));
+         let g = grass_ground(&tops, 129, Lay::default());
+@@ -1181,7 +1240,7 @@ mod voxel_tests {
+             let y = g[(2 * j + 1) * 129 + 2 * i + 1];
+             assert_eq!(s.is_none(), y == BURY, "cell {k}");
+         }
+-        // The ring: some tufts hang a cube or two down the cut.
++        // The ring: most tufts hang one to two cubes down the cut.
+         let level = DEPTH as f32 * CUBE;
+         let ring: Vec<f32> = (0..GRASS_CELLS).flat_map(|k| [(k, 0), (k, GRASS_CELLS - 1), (0, k), (GRASS_CELLS - 1, k)]).map(|(i, j)| g[(2 * j + 1) * 129 + 2 * i + 1]).collect();
+         let hung = ring.iter().filter(|y| **y != BURY).count();
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs b/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs
+index cc6a1df7bc0db6c508918ffec7f91c34d2762af0..ecbb23cc599b43c32ae94f5e9381747286d09ac3 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs
+@@ -1,5 +1,5 @@
+ //! Turf's live scene (feature `turf`, Evani.commons column 87, Turf in the
+-//! Voxel style, rounds 4 to 6, 2026-11-25): a mix, laid as an assembly of
++//! Voxel style, rounds 4 to 8, 2026-11-25): a mix, laid as an assembly of
+ //! its finished parts by the library's `turf` (docs/ASSET_STUDIO_GUIDE.md
+ //! "Mixes: built as an assembly"), as its reference shows it: a square slab of
+ //! voxel turf, a low, gently swelling sward of short grass over red-brown
+@@ -14,9 +14,10 @@
+ //!   `turf::voxel::slab`).
+ //! * The grass is the library's short grass in its Voxel recipe (column 82)
+ //!   laid at the turf's scale (`turf::voxel::grass_recipe`: the soil's cube
+-//!   as its voxel, one to three cubes high, olive), drawn by evani-grass over
+-//!   the slab's top and a ring a cube wide round it, worn open in strips where
+-//!   the composer's copies of it are thinnest, its rim's tufts hanging over
++//!   as its voxel, even columns in rounded clumps, olive, lighter on the
++//!   cushions' tops: `turf::voxel::EVEN`, `turf::voxel::RISE`), drawn by
++//!   evani-grass over the slab's top and a ring a cube wide round it, worn
++//!   open in one main patch and strips round it, its rim's tufts hanging over
+ //!   the cut in runs (`turf::voxel::grass_ground`), laid `layers` times over
+ //!   (each patch its own blades) so the carpet is dense.
+ //!
+@@ -210,7 +211,8 @@ fn lay_grass(gr: &Grass, depth: usize, lay: Lay, layers: usize) -> usize {
+     let ground = voxel::grass_ground(&tops, GRID, lay);
+     gr.clear_patches();
+     let h = voxel::grass_half();
+-    let patch = Patch::new(Kind::Lawn, [-h, -h], [h, h]).feather(0.0).density(2.0).edge(voxel::EDGE);
++    let [lo, hi] = voxel::rise_band(depth, lay);
++    let patch = Patch::new(Kind::Lawn, [-h, -h], [h, h]).feather(0.0).density(2.0).edge(voxel::EDGE).even(voxel::EVEN).rise(voxel::RISE, lo, hi);
+     let laid = (0..layers.clamp(1, 4)).filter(|_| gr.add_patch_on(patch, GRID, &ground).is_some()).count();
+     note(&format!("turf: the short grass laid {laid} times over the soil, the sward over {:.0}% of it", voxel::cover(lay) * 100.0));
+     laid

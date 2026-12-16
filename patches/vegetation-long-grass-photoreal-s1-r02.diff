@@ -1,0 +1,307 @@
+diff --git a/crates/evani-grass/shaders/grass_common.wgsl b/crates/evani-grass/shaders/grass_common.wgsl
+index 057825699c2a43e1002298a2046e19a74966cbba..97be37e7b6f37e03eb9ff1a41ec8326ddd12bf5d 100644
+--- a/crates/evani-grass/shaders/grass_common.wgsl
++++ b/crates/evani-grass/shaders/grass_common.wgsl
+@@ -56,6 +56,9 @@ struct Kind {
+     // rosettes), how mixed a fine sward is (thin leaves, stems and dead
+     // patches among the broad leaves; 0: as before)
+     edge: vec4<f32>,
++    // broad swathes of the same grass lighter and darker lying across the
++    // wind (0: none), how far apart they lie (m), unused, unused
++    swath: vec4<f32>,
+ };
+ 
+ struct Patch {
+@@ -247,6 +250,26 @@ fn toned(c: vec3<f32>, v: vec3<f32>, t: vec4<f32>) -> vec3<f32> {
+     return mix(vec3<f32>(l), c, 1.0 + 0.7 * t.y * v.y) * vec3<f32>(1.0 + h, 1.0, 1.0 - h) * (1.0 + 0.7 * t.x * v.x);
+ }
+ 
++// Broad swathes of the same grass, lighter and darker, lying across the
++// wind heading `wdir` about `size` metres apart, wandering and breaking off
++// along their length (a kind's `swathe`; -0.5..0.5).
++fn swathe_at(xz: vec2<f32>, wdir: vec2<f32>, size: f32) -> f32 {
++    let d = select(vec2<f32>(1.0, 0.0), normalize(wdir), dot(wdir, wdir) > 1e-6);
++    let s = max(size, 0.5);
++    let a = dot(xz, d) / s;
++    let c = dot(xz, vec2<f32>(-d.y, d.x)) / s;
++    let w = a + 0.9 * (vnoise(vec2<f32>(c * 0.25, a * 0.15) + vec2<f32>(5.0, 9.0)) - 0.5);
++    return 0.65 * (vnoise(vec2<f32>(w, c * 0.18) + vec2<f32>(31.0, 17.0)) - 0.5) + 0.35 * (vnoise(vec2<f32>(w * 2.1, c * 0.4) + vec2<f32>(3.0, 71.0)) - 0.5);
++}
++
++// A kind's swathes as a lightness factor at `xz` (1: none).
++fn swathe_k(kd: Kind, xz: vec2<f32>, wdir: vec2<f32>) -> f32 {
++    if (kd.swath.x <= 0.0) {
++        return 1.0;
++    }
++    return max(1.0 + 1.6 * kd.swath.x * swathe_at(xz, wdir, kd.swath.y), 0.2);
++}
++
+ // One clump of blades against the next (a hand's breadth; -0.5..0.5).
+ fn clumpy(xz: vec2<f32>) -> f32 {
+     return vnoise(xz * 4.7 + vec2<f32>(9.0, 4.0)) - 0.5;
+diff --git a/crates/evani-grass/shaders/grass_cs.wgsl b/crates/evani-grass/shaders/grass_cs.wgsl
+index 0bc497cd3036d4cbfbfd36002af3fa18fc9f3b55..8b41a919726f300f303c532cc352215613482382 100644
+--- a/crates/evani-grass/shaders/grass_cs.wgsl
++++ b/crates/evani-grass/shaders/grass_cs.wgsl
+@@ -580,11 +580,14 @@ fn cs_blades(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg
+     // Wheat: the heavy ear nods over (more when wet).
+     var ear = kd.ear.x;
+     var earw_m = kd.ear.y;
++    // (A kind with no wheat ear but an ear width carries its seed heads as
++    // loose panicles that width across: longer and nodding further over.)
++    let panicle = head && kd.ear.x <= 0.0 && kd.ear.y > 0.0;
+     if (head) {
+-        ear = 0.17;
+-        earw_m = bw * 2.6;
++        ear = select(0.17, 0.14, panicle);
++        earw_m = select(bw * 2.6, kd.ear.y, panicle);
+     }
+-    let nod = (0.45 + 0.8 * rnd(&s)) * (1.0 + wet * 1.2) * (1.0 - 0.7 * ta);
++    let nod = (0.45 + 0.8 * rnd(&s)) * (1.0 + wet * 1.2) * (1.0 - 0.7 * ta) * select(1.0, 1.3, panicle);
+     if (ear > 0.0) {
+         p3 += (b3 * 0.55 - up * 0.8) * len * ear * 0.6 * nod;
+         p2 += (b3 * 0.3 - up * 0.2) * len * ear * 0.3 * nod;
+@@ -612,7 +615,9 @@ fn cs_blades(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg
+     agec = mix(vec3<f32>(1.0), agec, clamp(vr * 1.2, 0.0, 1.0));
+     var tipc = mix(kd.tip.rgb * agec, kd.dry.rgb, dry) * br * vec3<f32>(1.0 + hue * 0.7, 1.0, 1.0 - hue * 0.9) * (1.0 + 0.1 * ta);
+     if (head) {
+-        tipc = mix(tipc, kd.dry.rgb * br, 0.65);
++        // (A panicle's stalk stays green; only the panicle itself is
++        // straw-green, drawn in the fragment shader.)
++        tipc = mix(tipc, kd.dry.rgb * br, select(0.65, 0.12, panicle));
+     }
+     var rootc = mix(kd.root.rgb * mix(vec3<f32>(1.0), agec, 0.5), kd.dry.rgb * 0.45, dry * 0.4) * br * (1.0 - 0.1 * ta);
+     var dead = false;
+@@ -651,6 +656,13 @@ fn cs_blades(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg
+         tipc = toned(tipc, tv, kd.tone) * ct;
+         rootc = toned(rootc, tv, kd.tone) * ct;
+     }
++    // Broad swathes lighter and darker across the wind (the kind's
++    // `swathe`).
++    if (kd.swath.x > 0.0) {
++        let sf = swathe_k(kd, xz, sim.wind.xy);
++        tipc *= sf;
++        rootc *= mix(1.0, sf, 0.7);
++    }
+     // Some blades have dried, bleached tips (the kind's `dry_tips`).
+     let dry_tip = (rnd(&s) < kd.tip.w * mix(0.45, 0.3, fine) * calm * kd.leaf.y) && !leaf;
+     // Shorter than the sward around it: deeper in shade.
+diff --git a/crates/evani-grass/shaders/grass_draw.wgsl b/crates/evani-grass/shaders/grass_draw.wgsl
+index e84e85454c83f56c7d3f5d69d9d8d3d7353941b1..2a037d49131f8849b172db6464e0559cadfab55a 100644
+--- a/crates/evani-grass/shaders/grass_draw.wgsl
++++ b/crates/evani-grass/shaders/grass_draw.wgsl
+@@ -433,7 +433,7 @@ fn sward_albedo(kd: Kind, xz: vec2<f32>) -> vec3<f32> {
+     let wdir = sim.wind.xy;
+     let gn = vnoise(vec2<f32>(dot(xz, wdir) - view.extra.x * sim.wind2.x, dot(xz, vec2<f32>(-wdir.y, wdir.x)) * 0.55) / max(sim.wind2.y, 0.5));
+     let wave = smoothstep(0.3, 0.85, gn) * min(sim.wind.w, 1.5);
+-    return mix(mix(kd.root.rgb, kd.tip.rgb, 0.72), kd.dry.rgb, dry * 0.8) * (0.9 + 0.14 * wave);
++    return mix(mix(kd.root.rgb, kd.tip.rgb, 0.72), kd.dry.rgb, dry * 0.8) * (0.9 + 0.14 * wave) * swathe_k(kd, xz, wdir);
+ }
+ 
+ // A sward of upright blades seen from far off, as one surface: the blades
+@@ -758,6 +758,25 @@ fn ear_shade(q: f32, u: f32) -> vec2<f32> {
+     return vec2<f32>(mix(0.62, 1.12, grain) * bulge, awn);
+ }
+ 
++// A loose, nodding panicle at `q` along it (0 at its foot) and `u` across
++// its strip (-1..1), `r` the blade's own random: its brightness and how much
++// of the strip it covers. Six spikelets, on either side in turn, each a
++// slender seed lying close along the thin stalk, pointing up it, smaller
++// towards the tip.
++fn panicle_shade(q: f32, u: f32, r: f32) -> vec2<f32> {
++    let rows = 6.0;
++    let i = floor(q * rows);
++    let g = fract(q * rows);
++    let side = select(-1.0, 1.0, fract((i + floor(r * 2.0)) * 0.5) > 0.25);
++    let size = mix(1.0, 0.6, q);
++    let du = (u - side * (0.18 + 0.32 * g) * size) / (0.34 * size);
++    let dg = (g - 0.5) / 0.55;
++    let seed = 1.0 - smoothstep(0.5, 1.0, du * du + dg * dg);
++    let stalk = 1.0 - smoothstep(0.08, 0.2, abs(u));
++    let c = max(seed, stalk);
++    return vec2<f32>(mix(0.85, 1.12, seed) * (0.94 + 0.12 * g), c);
++}
++
+ struct BladeFrag {
+     @location(0) color: vec4<f32>,
+     // The pixel's samples the blade covers: a leaf cut out of its strip has
+@@ -884,10 +903,23 @@ fn fs_blade(in: BladeOut) -> BladeFrag {
+     var leafy = 0.0;
+     if (ear0 > 0.0 && t > ear0) {
+         let q = (t - ear0) / max(1.0 - ear0, 1e-3);
+-        let es = ear_shade(q, ux);
+-        alb = tip * es.x;
+-        awn = es.y;
+-        rounding *= 1.6;
++        if (kd.ear.x <= 0.0 && kd.ear.y > 0.0) {
++            // A loose panicle (a kind with no wheat ear but an ear width):
++            // a thin stalk with small spikelets hanging off it on either
++            // side in turn, fewer and smaller towards the drooping tip, the
++            // strip cut away between them.
++            let ps = panicle_shade(q, ux, rb.x);
++            if (ps.y <= 0.02) {
++                discard;
++            }
++            cov = min(cov, ps.y);
++            alb = mix(tip, kd.dry.rgb * 0.9, 0.6) * ps.x;
++        } else {
++            let es = ear_shade(q, ux);
++            alb = tip * es.x;
++            awn = es.y;
++            rounding *= 1.6;
++        }
+     }
+     // With distance the blades lose their deep shade (fk), then hand over
+     // to the far sward's shading (fs), so the thinned field never speckles
+diff --git a/crates/evani-grass/src/plan.rs b/crates/evani-grass/src/plan.rs
+index 693d3e45995917a48007f94eebbe873ba7c82d37..b89ac4ed283b91f1594c7ee5ac48646379389427 100644
+--- a/crates/evani-grass/src/plan.rs
++++ b/crates/evani-grass/src/plan.rs
+@@ -19,7 +19,7 @@ pub const JOB: u32 = 64;
+ /// Largest full-density blade count of one tile (16 bits in a job).
+ pub const MAX_TILE_BLADES: u32 = 65_535;
+ /// Words of the generation uniform (`struct Sim`).
+-pub const SIM_WORDS: usize = 644;
++pub const SIM_WORDS: usize = 660;
+ /// Words of one draw uniform (`struct View`).
+ pub const VIEW_WORDS: usize = 48;
+ /// Bytes of one generated blade (5 x vec4).
+@@ -414,8 +414,8 @@ pub mod at {
+     pub const SCALES: usize = 80;
+     pub const STAMPS: usize = 84;
+     pub const KINDS: usize = 212;
+-    pub const KIND_WORDS: usize = 60;
+-    pub const PATCHES: usize = 452;
++    pub const KIND_WORDS: usize = 64;
++    pub const PATCHES: usize = 468;
+     pub const PATCH_WORDS: usize = 12;
+ }
+ 
+@@ -446,8 +446,8 @@ impl Sim {
+         self.words.get(at).map_or(0.0, |w| f32::from_bits(*w))
+     }
+ 
+-    /// Kind `k`'s fifteen vec4s.
+-    pub fn put_kind(&mut self, kind: Kind, rows: &[[f32; 4]; 15]) {
++    /// Kind `k`'s sixteen vec4s.
++    pub fn put_kind(&mut self, kind: Kind, rows: &[[f32; 4]; 16]) {
+         let base = at::KINDS + kind as usize * at::KIND_WORDS;
+         for (r, row) in rows.iter().enumerate() {
+             self.put(base + r * 4, row);
+diff --git a/crates/evani-procedural-lib/src/wrapped.rs b/crates/evani-procedural-lib/src/wrapped.rs
+index 4708dfe3afcca8bda8eab8ec0047ce225b1c77ee..2ee9ec03af72f6e71a8eb92f6a5744605f646396 100644
+--- a/crates/evani-procedural-lib/src/wrapped.rs
++++ b/crates/evani-procedural-lib/src/wrapped.rs
+@@ -329,11 +329,12 @@ pub fn short_grass_patch(centre: [f32; 2], half: f32, ground_y: f32) -> evani_gr
+ /// taller and leaning one way in swathes a few strides across with shorter
+ /// growth between them; a fresh mid green, deep and dark at the foot, lighter
+ /// and yellower at the lit tips, the same grass a little lighter and darker
+-/// swathe by swathe; nearly a third of the stalks stand over the leaves
+-/// carrying a pale straw-gold seed head that catches the sun; hardly a dry
+-/// leaf, no weeds, no flowers and no bare soil. The blades run to the whole
+-/// of the field's reach and shrink away over its last two fifths into the
+-/// module's carpet. A game sets them once in its param registry and hands
++/// swathe by swathe, in broad lit swathes with darker lanes between them
++/// lying across the wind and receding in bands (round 2); about one stalk in
++/// ten stands over the leaves carrying a loose, nodding, straw-green panicle
++/// that catches the sun (not a wheat-like ear); hardly a dry leaf, no weeds,
++/// no flowers and no bare soil. The blades run to the whole of the field's
++/// reach and shrink away over its last half into the module's carpet. A game sets them once in its param registry and hands
+ /// evani-grass [`long_grass_patch`]; the kind's defaults are untouched.
+ #[cfg(feature = "vegetation-long-grass")]
+ pub fn long_grass_meadow() -> Vec<(&'static str, evani_core::params::ParamValue)> {
+@@ -343,8 +344,8 @@ pub fn long_grass_meadow() -> Vec<(&'static str, evani_core::params::ParamValue)
+         // standing eye, dense.
+         ("material.grass.meadow.height", F32(0.55)),
+         ("material.grass.meadow.height_var", F32(0.5)),
+-        ("material.grass.meadow.width", F32(0.012)),
+-        ("material.grass.meadow.density", F32(800.0)),
++        ("material.grass.meadow.width", F32(0.02)),
++        ("material.grass.meadow.density", F32(650.0)),
+         // Leaning and arcing over, the long leaves sagging at the tip, each
+         // clump one way.
+         ("material.grass.meadow.lean", F32(0.45)),
+@@ -352,30 +353,40 @@ pub fn long_grass_meadow() -> Vec<(&'static str, evani_core::params::ParamValue)
+         ("material.grass.meadow.droop", F32(0.55)),
+         ("material.grass.meadow.clump", F32(0.8)),
+         // Swathes: taller here, shorter there, each leaning its own way.
+-        ("material.grass.meadow.uneven", F32(0.8)),
++        ("material.grass.meadow.uneven", F32(0.9)),
+         // A fresh mid green from a deep foot to a lighter tip; the dry colour
+         // is the seed heads' pale straw gold (hardly a leaf is dry).
+-        ("material.grass.meadow.root", Color([0.015, 0.045, 0.008])),
+-        ("material.grass.meadow.tip", Color([0.10, 0.25, 0.045])),
++        ("material.grass.meadow.root", Color([0.02, 0.045, 0.016])),
++        ("material.grass.meadow.tip", Color([0.135, 0.23, 0.08])),
+         ("material.grass.meadow.dry", Color([0.62, 0.52, 0.22])),
+         ("material.grass.meadow.dryness", F32(0.05)),
+         ("material.grass.meadow.variation", F32(0.6)),
+         // The same grass lighter and darker swathe by swathe and clump by
+         // clump.
+-        ("material.grass.meadow.patch_light", F32(0.7)),
+-        ("material.grass.meadow.clump_tone", F32(0.5)),
+-        // Seed heads on nearly a third of the stalks.
+-        ("material.grass.meadow.heads", F32(0.3)),
++        ("material.grass.meadow.patch_light", F32(1.0)),
++        ("material.grass.meadow.clump_tone", F32(0.6)),
++        // Broad lit swathes with darker lanes between them, lying across
++        // the wind a few strides apart, receding in bands.
++        ("material.grass.meadow.swathe", F32(1.0)),
++        ("material.grass.meadow.swathe_size", F32(3.5)),
++        // Seed heads on about one stalk in ten, spread evenly: loose nodding
++        // panicles three centimetres across (the ear width with no ear
++        // length), not wheat-like ears.
++        ("material.grass.meadow.heads", F32(0.1)),
++        ("material.grass.meadow.ear_width", F32(0.03)),
+         // Light: a darker foot, a little less of the sun glowing through
+         // (so the lit leaves stay green, not lime), a faint lighter far field.
+-        ("material.grass.meadow.root_dark", F32(0.4)),
+-        ("material.grass.meadow.glow", F32(0.8)),
+-        ("material.grass.meadow.sheen", F32(0.1)),
+-        ("material.grass.meadow.pale", F32(0.2)),
++        ("material.grass.meadow.root_dark", F32(0.2)),
++        ("material.grass.meadow.glow", F32(0.9)),
++        ("material.grass.meadow.sheen", F32(0.05)),
++        ("material.grass.meadow.pale", F32(0.1)),
+         // The blades run to the field's whole reach and shrink away over its
+         // last two fifths.
+         ("material.grass.meadow.reach", F32(1.0)),
+-        ("material.grass.meadow.fade", F32(0.6)),
++        ("material.grass.meadow.fade", F32(0.45)),
++        // The far field one soft, streaked surface.
++        ("material.grass.meadow.calm", F32(0.7)),
++        ("material.grass.meadow.soft", F32(0.3)),
+     ]
+ }
+ 
+@@ -395,7 +406,13 @@ pub fn long_grass_field() -> Vec<(&'static str, evani_core::params::ParamValue)>
+         ("material.grass.blades", F32(0.36)),
+         ("material.grass.segments", F32(0.5)),
+         ("material.grass.fill", F32(1.0)),
+-        ("material.grass.ao", F32(0.75)),
++        ("material.grass.ao", F32(0.4)),
++        // Glossy long leaves catching the sun.
++        ("material.grass.specular", F32(1.6)),
++        // Gust waves rolling away from the eye.
++        ("material.grass.wind.direction", F32(265.0)),
++        ("material.grass.wind.gust", F32(1.6)),
++        ("material.grass.wind.gust_scale", F32(9.0)),
+         ("material.grass.ground", Bool(true)),
+         // Plain bent blades (the field's own default; a voxel recipe sets it).
+         ("material.grass.voxel", F32(0.0)),
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/longgrass.rs b/examples/proc-field/kits/evani-kit-proc-field/src/longgrass.rs
+index e6a641d9050926caf15950c9ffb9603223ab2917..8d63e0c50a165857a3987a6596c226b1f7d4a8e7 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/longgrass.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/longgrass.rs
+@@ -63,9 +63,9 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+     let view = kit.param_f32(p("view", 0.0, 0.0, 3.0, "0 the reference view (a standing player looking down at the meadow ahead), 1 the grass at the player's feet, 2 low along the ground through the seed heads, 3 from the air").step(1.0))?;
+     let heading = kit.param_f32(p("heading", 0.0, -180.0, 180.0, "The player's heading (degrees from -z towards +x)"))?;
+     let pitch = kit.param_f32(p("pitch", PITCH, -30.0, 60.0, "How far the player looks down (degrees; 20: the reference's cover framing, the grass from about 2 m to 50 m with the horizon above the frame)"))?;
+-    let sun_az = kit.param_f32(p("sun_az", -75.0, -180.0, 180.0, "The sun's bearing from the player's heading (degrees; negative: from the left)"))?;
++    let sun_az = kit.param_f32(p("sun_az", -68.0, -180.0, 180.0, "The sun's bearing from the player's heading (degrees; negative: from the left)"))?;
+     let sun_el = kit.param_f32(p("sun_el", 30.0, 5.0, 89.0, "The sun's elevation (degrees; mid-morning)"))?;
+-    let exposure = kit.param_f32(p("exposure", 0.5, 0.05, 4.0, "The picture's exposure"))?;
++    let exposure = kit.param_f32(p("exposure", 0.39, 0.05, 4.0, "The picture's exposure"))?;
+     let haze_near = kit.param_f32(p("haze_near", 200.0, 0.0, 20000.0, "Where the distance haze begins (m)"))?;
+     let haze_far = kit.param_f32(p("haze_far", 9000.0, 100.0, 100000.0, "Where the haze has hidden the land in the sky's colour (m)"))?;
+     let fov = kit.param_f32(p("fov", REF_FOV_Y, 10.0, 90.0, "The reference view's vertical field of view (degrees; 36: 60 degrees across at the reference's 1672 x 941)"))?;

@@ -1,0 +1,659 @@
+diff --git a/crates/evani-procedural-lib/src/stony_scar/gothic.rs b/crates/evani-procedural-lib/src/stony_scar/gothic.rs
+index 99b172c87daa7548e3ce46d99966054bd9012479..6f3491e884c13c56d1230e91a7a2a6e34a6f0a68 100644
+--- a/crates/evani-procedural-lib/src/stony_scar/gothic.rs
++++ b/crates/evani-procedural-lib/src/stony_scar/gothic.rs
+@@ -1,40 +1,89 @@
+-//! The Gothic scar assembles the folded slate and loam on a rilled bank.
++//! Stepped graphite-grey loam and fractured slate for the Gothic scar.
+ 
++use evani_procedural::Part;
+ use evani_procedural::geo::{self, MeshBuilder};
+ use evani_procedural::noise::{self, smoothstep};
+ use evani_procedural::shapes as sh;
+ use evani_procedural::surface::{self, Surface, presets};
+-use evani_procedural::{Output, Part, Value, Values};
+ 
+ pub const STYLE: &str = "WK16";
+ const SEED: u32 = 0x5ca7_0235;
+ const HALF: f32 = 1.5;
+-const CELLS: u32 = 92;
+-const INK: [f32; 3] = [0.020, 0.021, 0.029];
+-const STROKES_PER_INK_PART: usize = 550;
++const CELLS: u32 = 86;
++const PALETTE: [[f32; 3]; 7] = [
++    [0.008, 0.008, 0.013], // ink and recessed joints
++    [0.019, 0.020, 0.032], // shaded underside
++    [0.040, 0.042, 0.058], // graphite sides
++    [0.064, 0.067, 0.084], // lit sides
++    [0.105, 0.107, 0.129], // weathered shoulders
++    [0.159, 0.164, 0.191], // fresh slate caps
++    [0.231, 0.234, 0.263], // small highlights
++];
++type Point = [f32; 3];
++type PaintBins = [MeshBuilder; PALETTE.len()];
+ 
+-fn sample(i: u32, lane: u32, lo: f32, hi: f32) -> f32 {
+-    sh::range(SEED, i, lane, lo, hi)
++struct Shelf {
++    x: f32,
++    front: f32,
++    width: f32,
++    depth: f32,
++    roof: f32,
++    angle: f32,
++    blocks: u32,
++    courses: u32,
+ }
+ 
+-fn run(x: f32, z: f32) -> f32 {
+-    x + 0.21 * (1.3 * z).sin() + 0.13 * z
++// Broad raised ground on the left, broken cross-beds on the right, and
++// two overlapping rear shelves that support the grass-covered crest.
++const SHELVES: [Shelf; 9] = [
++    Shelf { x: -1.02, front: 1.18, width: 0.88, depth: 0.35, roof: 0.49, angle: -0.19, blocks: 4, courses: 2 },
++    Shelf { x: -1.03, front: 0.59, width: 0.86, depth: 0.47, roof: 0.77, angle: 0.07, blocks: 4, courses: 3 },
++    Shelf { x: -0.91, front: -0.35, width: 1.11, depth: 0.54, roof: 1.32, angle: 0.20, blocks: 4, courses: 3 },
++    Shelf { x: -0.78, front: -1.00, width: 1.39, depth: 0.46, roof: 1.57, angle: 0.14, blocks: 5, courses: 3 },
++    Shelf { x: 0.66, front: -1.15, width: 1.60, depth: 0.36, roof: 1.73, angle: 0.09, blocks: 6, courses: 3 },
++    Shelf { x: 0.82, front: -0.58, width: 1.12, depth: 0.43, roof: 1.18, angle: -0.25, blocks: 5, courses: 3 },
++    Shelf { x: 0.83, front: 0.11, width: 1.10, depth: 0.33, roof: 0.80, angle: -0.30, blocks: 5, courses: 3 },
++    Shelf { x: 1.02, front: 0.91, width: 0.72, depth: 0.31, roof: 0.45, angle: -0.13, blocks: 4, courses: 2 },
++    Shelf { x: -0.26, front: 0.30, width: 0.49, depth: 0.22, roof: 0.57, angle: -0.22, blocks: 3, courses: 2 },
++];
++
++fn sample(key: u32, lane: u32, lo: f32, hi: f32) -> f32 {
++    sh::range(SEED, key, lane, lo, hi)
+ }
+ 
+-pub fn height(x: f32, z: f32) -> f32 {
++fn flow(x: f32, z: f32) -> f32 {
++    x + 0.19 * (1.43 * z).sin() + 0.11 * z + 0.045
++}
++
++fn base_height(x: f32, z: f32) -> f32 {
+     let up = ((HALF - z) / (2.0 * HALF)).clamp(0.0, 1.0);
+     let across = (x + HALF) / (2.0 * HALF);
+-    let shoulder = 1.36 + 0.16 * across + 0.064 * (across * 5.2).sin();
+-    let ramp = smoothstep(0.02, 0.99, up.powf(1.46));
+-    let r = run(x, z);
+-    let channel = (-((r + 0.04) / 0.57).powi(2)).exp();
+-    let rill = noise::value2(r * 16.0, z * 1.7, SEED).abs();
+-    let ragged = noise::fbm(x * 4.0, z * 5.0, SEED ^ 27, 4, 2.0, 0.53);
+-    let wash = 0.75 * smoothstep(0.04, 0.35, up) + 0.25;
+-    0.24 + shoulder * ramp - (0.23 * channel + 0.056 * rill) * wash + 0.066 * ragged
++    let fall = (1.23 + 0.25 * across) * smoothstep(0.0, 1.0, up.powf(1.48));
++    let s = flow(x, z);
++    let gutter = (-(s / 0.55).powi(2)).exp();
++    let rills = noise::value2(s * 17.0, z * 1.6, SEED).abs();
++    0.25 + fall - (0.18 * gutter + 0.045 * rills) * smoothstep(0.02, 0.55, up)
++        + 0.039 * noise::fbm(x * 5.2, z * 4.1, SEED ^ 27, 4, 2.0, 0.52)
+ }
+ 
+-fn ground(x: f32, z: f32) -> [f32; 3] {
++pub fn height(x: f32, z: f32) -> f32 {
++    let base = base_height(x, z);
++    let mut surface = base;
++    for shelf in &SHELVES {
++        let u = (x - shelf.x) / shelf.width;
++        if u.abs() > 0.59 {
++            continue;
++        }
++        let back = shelf.front + u * shelf.angle - z;
++        let cover = (1.0 - smoothstep(0.43, 0.59, u.abs()))
++            * smoothstep(0.055, 0.19, back)
++            * (1.0 - smoothstep(shelf.depth + 0.06, shelf.depth + 0.33, back));
++        surface = surface.max(base + cover * (shelf.roof - 0.04 - base));
++    }
++    surface
++}
++
++fn ground(x: f32, z: f32) -> Point {
+     [x, height(x, z), z]
+ }
+ 
+@@ -42,7 +91,7 @@ fn coord(i: u32) -> f32 {
+     -HALF + (2.0 * HALF) * i as f32 / CELLS as f32
+ }
+ 
+-fn top() -> MeshBuilder {
++fn terrain() -> geo::Mesh {
+     let mut mesh = MeshBuilder::new();
+     for z in 0..=CELLS {
+         for x in 0..=CELLS {
+@@ -57,225 +106,262 @@ fn top() -> MeshBuilder {
+         }
+     }
+     geo::smooth_normals(&mut mesh.mesh);
+-    mesh
++    mesh.finish()
+ }
+ 
+-fn triangle(mesh: &mut MeshBuilder, a: [f32; 3], b: [f32; 3], c: [f32; 3]) {
++fn normal([a, b, c]: [Point; 3]) -> Point {
+     let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+     let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+-    let n = geo::normalize([
++    geo::normalize([
+         u[1] * v[2] - u[2] * v[1],
+         u[2] * v[0] - u[0] * v[2],
+         u[0] * v[1] - u[1] * v[0],
+-    ]);
+-    let a = mesh.vertex(a, n);
+-    let b = mesh.vertex(b, n);
+-    let c = mesh.vertex(c, n);
++    ])
++}
++
++fn triangle(mesh: &mut MeshBuilder, points: [Point; 3]) {
++    let n = normal(points);
++    let [a, b, c] = points.map(|p| mesh.vertex(p, n));
+     mesh.tri(a, b, c);
+ }
+ 
+-/// Keep the cut faces straight overall, with small fractured plates at the edge.
+-fn walls(bins: &mut [MeshBuilder; 4]) {
+-    for edge in 0..4 {
+-        let seam = |p: f32, y: f32| {
+-            ((p + HALF) + y * 0.60 + 0.043 * noise::value2(p * 4.0, y * 7.0, SEED + edge)) * 6.2
+-                + 0.5
+-        };
+-        let point = |t: u32, row: u32| {
+-            let p = coord(t);
+-            let [x, z] = match edge {
+-                0 => [p, HALF],
+-                1 => [HALF, -p],
+-                2 => [-p, -HALF],
+-                _ => [-HALF, p],
+-            };
+-            let h = height(x, z);
+-            let y = h * row as f32 / 10.0;
+-            let inset = if t == 0 || t == CELLS || row == 0 || row == 10 {
+-                0.0
+-            } else {
+-                let f = seam(p, y).fract();
+-                let joint = f.min(1.0 - f);
+-                -0.039 * (1.0 - smoothstep(0.0, 0.26, joint))
+-                    + 0.011 * noise::value2(p * 13.0, y * 11.0, SEED + edge)
++/// Keep ink hatches inside their host triangle and slightly above its face.
++fn facet(bins: &mut PaintBins, points: [Point; 3], tone: usize, key: u32, marks: u32) {
++    triangle(&mut bins[tone], points);
++    let n = normal(points);
++    let [a, b, c] = points;
++    let point = |u: f32, v: f32| std::array::from_fn(|i| {
++        a[i] * (1.0 - u - v) + b[i] * u + c[i] * v + n[i] * 0.0014
++    });
++    for i in 0..marks {
++        let k = key.wrapping_mul(31).wrapping_add(i);
++        let u = sample(k, 19, 0.06, 0.43);
++        let v = sample(k, 20, 0.06, 0.78 - u);
++        let length = sample(k, 21, 0.49, 0.97) * (0.95 - u - v);
++        let w = sample(k, 22, 0.009, 0.032);
++        let ink = if i % 6 == 0 { (tone + 1).min(6) } else { tone.saturating_sub(2) };
++        triangle(&mut bins[ink], [point(u, v), point(u + w, v), point(u + length * 0.31, v + length * 0.65)]);
++    }
++}
++
++struct Plate {
++    x: f32,
++    z: f32,
++    width: f32,
++    depth: f32,
++    floor: f32,
++    roof: f32,
++    yaw: f32,
++}
++
++fn slate(bins: &mut PaintBins, p: Plate, key: u32, cap: usize, marks: u32) {
++    let x = p.width * 0.5;
++    let z = p.depth * 0.5;
++    let [c0, c1, c2, c3] = std::array::from_fn(|i| sample(key, 40 + i as u32, 0.16, 0.51));
++    let outline = [
++        [-x + x * c0, z], [x - x * c1, z], [x, z - z * c1], [x, -z + z * c2],
++        [x - x * c2, -z], [-x + x * c3, -z], [-x, -z + z * c3], [-x, z - z * c0],
++    ];
++    let (sin, cos) = p.yaw.sin_cos();
++    let place = |lx: f32, lz: f32, y: f32| [p.x + lx * cos + lz * sin, y, p.z - lx * sin + lz * cos];
++    let rim: [[f32; 2]; 8] = std::array::from_fn(|i| {
++        let [lx, lz] = outline[i];
++        let drift = (lz / z) * x * sample(key, 44, -0.31, 0.31);
++        [lx + drift + x * sample(key, 52 + i as u32, -0.12, 0.12),
++         lz + z * sample(key, 60 + i as u32, -0.14, 0.14)]
++    });
++    let dip = sample(key, 45, -0.13, 0.15);
++    let shear = x * sample(key, 46, -0.46, 0.46);
++    let roof = rim.map(|[lx, lz]| place(lx, lz, p.roof + lx * dip - lz * 0.079));
++    let base = rim.map(|[lx, lz]| place(lx * 0.80 + shear, lz * 0.86, (p.floor + lx * dip * 0.70).max(0.0)));
++    let center = place(0.0, 0.0, p.roof);
++    for i in 0..8 {
++        let j = (i + 1) % 8;
++        let shade = if i % 2 == 0 { cap.saturating_sub(2) } else { cap.saturating_sub(3) };
++        let seed = key + i as u32 * 73;
++        facet(bins, [base[i], base[j], roof[j]], shade, seed, marks);
++        facet(bins, [base[i], roof[j], roof[i]], shade, seed + 29, marks);
++        facet(bins, [center, roof[i], roof[j]], cap, seed + 47, marks / 2);
++    }
++}
++
++fn shelves(bins: &mut PaintBins) {
++    for (i, shelf) in SHELVES.iter().enumerate() {
++        for row in 0..shelf.courses {
++            let course = row as f32 / (shelf.courses - 1) as f32;
++            let step = shelf.width / shelf.blocks as f32;
++            let row_key = i as u32 * 701 + row * 111;
++            let joint = |slot: u32| {
++                let edge = (slot as f32 - shelf.blocks as f32 * 0.5) * step;
++                let jitter = if slot == 0 || slot == shelf.blocks { 0.0 } else { sample(row_key + slot, 13, -0.21, 0.21) * step };
++                edge + jitter
+             };
+-            let dx = if edge % 2 == 1 { inset * x.signum() } else { 0.0 };
+-            let dz = if edge % 2 == 0 { inset * z.signum() } else { 0.0 };
+-            [x + dx, y, z + dz]
+-        };
+-        for t in 0..CELLS {
+-            for row in 0..10 {
+-                let [a, b, c, d] = [point(t, row), point(t + 1, row), point(t + 1, row + 1), point(t, row + 1)];
+-                let f = seam((coord(t) + coord(t + 1)) * 0.5, (a[1] + b[1] + c[1] + d[1]) * 0.25);
+-                let frac = f.fract();
+-                let tone = if frac.min(1.0 - frac) < 0.096 {
+-                    0
+-                } else {
+-                    1 + (sample(f.floor() as u32 + edge * 99, 18, 0.0, 2.999) as usize)
+-                };
+-                triangle(&mut bins[tone], a, b, c);
+-                triangle(&mut bins[tone], a, c, d);
++            for block in 0..shelf.blocks {
++                let key = row_key + block;
++                let l = joint(block);
++                let r = joint(block + 1);
++                let u = (l + r) * 0.5;
++                let x = shelf.x + u;
++                let front = shelf.front + (u / shelf.width) * shelf.angle;
++                let base = (base_height(x, front + 0.06) - 0.07).min(shelf.roof - 0.26);
++                let layer = (shelf.roof - base) / shelf.courses as f32;
++                let floor = base + layer * row as f32 + 0.008;
++                let roof = floor + layer - 0.022 + sample(key, 16, -0.027, 0.021);
++                let depth = shelf.depth * (0.82 + 0.18 * course);
++                let setback = 0.055 * (1.0 - course) + sample(key, 14, -0.027, 0.034);
++                let yaw = -shelf.angle / shelf.width + sample(key, 15, -0.11, 0.11);
++                let width = r - l - sample(key, 17, 0.010, 0.031);
++                let cap = if row + 1 == shelf.courses { 5 } else { 3 };
++                slate(bins, Plate { x, z: front - depth * 0.5 - setback, width, depth, floor, roof, yaw }, key, cap, 7);
+             }
+         }
+     }
+ }
+ 
+-/// A studio-sized rock has much finer linework than a ledge embedded in
+-/// this patch needs. Preserve whole strokes and drop their unused vertices.
+-fn thin_ink(mesh: &geo::Mesh) -> geo::Mesh {
+-    let strokes = mesh.indices.len() / 6;
+-    let stride = strokes.div_ceil(STROKES_PER_INK_PART).max(1);
+-    let mut ink = MeshBuilder::new();
+-    for q in mesh.indices.chunks_exact(6).step_by(stride) {
+-        let mut v = [0; 4];
+-        for (dst, src) in v.iter_mut().zip([q[0], q[1], q[2], q[5]]) {
+-            let [x, y, z, nx, ny, nz] = mesh.vertices[src as usize];
+-            *dst = ink.vertex([x, y, z], [nx, ny, nz]);
+-        }
+-        ink.quad(v[0], v[1], v[2], v[3]);
++fn edge_point(edge: usize, t: f32) -> [f32; 2] {
++    match edge {
++        0 => [t, HALF],
++        1 => [HALF, -t],
++        2 => [-t, -HALF],
++        _ => [-HALF, t],
+     }
+-    ink.finish()
+ }
+ 
+-/// Individual slate pieces share a cleavage direction. Larger pieces emerge
+-/// from the shoulders and broken cross-beds. Chips thin out down their aprons.
+-const LEDGES: [[f32; 7]; 13] = [
+-    [-0.91, -1.00, 0.73, 0.53, 0.44, -0.26, 0.24],
+-    [-1.22, -0.51, 0.48, 0.36, 0.36, -0.34, 0.26],
+-    [-1.13, 0.22, 0.59, 0.38, 0.48, -0.34, 0.28],
+-    [-0.59, -0.81, 0.40, 0.46, 0.37, -0.26, 0.20],
+-    [-0.97, 1.03, 0.40, 0.28, 0.31, -0.41, 0.16],
+-    [0.59, -1.02, 0.60, 0.38, 0.44, -0.25, 0.24],
+-    [1.01, -0.66, 0.46, 0.38, 0.33, -0.39, 0.18],
+-    [0.55, -0.24, 0.65, 0.39, 0.38, -0.42, 0.21],
+-    [1.03, 0.09, 0.42, 0.31, 0.42, -0.15, 0.21],
+-    [0.86, 0.83, 0.43, 0.30, 0.29, -0.28, 0.10],
+-    [1.17, 1.11, 0.30, 0.25, 0.22, -0.37, 0.12],
+-    [-0.37, 1.21, 0.32, 0.26, 0.25, 0.45, 0.13],
+-    [-0.35, -0.32, 0.27, 0.24, 0.28, -0.36, 0.18],
+-];
+-
+-fn bedrock(parts: &mut Vec<Part>) {
+-    let registry = crate::registry();
+-    let Some(asset) = registry.get(super::ROCKS) else { return };
+-    for (i, [x, z, width, deep, high, yaw, sink]) in LEDGES.into_iter().enumerate() {
+-        let mut values = Values::defaults(asset.params()).with_density(0.18);
+-        values.set("count", Value::F32(1.0));
+-        values.set("size", Value::F32(0.4));
+-        values.set("wear", Value::F32(sample(i as u32, 11, 0.65, 1.4)));
+-        values.set("roughness", Value::F32(sample(i as u32, 12, 0.28, 0.63)));
+-        let Output::Parts(mut pieces) = asset.generate(&values, u64::from(SEED) + i as u64 * 433, STYLE) else { continue };
+-        let (lo, hi) = pieces.iter().map(|p| geo::bounds(&p.mesh)).fold(
+-            ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]),
+-            |(lo, hi), (a, b)| (std::array::from_fn(|k| lo[k].min(a[k])), std::array::from_fn(|k| hi[k].max(b[k]))),
+-        );
+-        for part in &mut pieces {
+-            let size = [width, high * 0.78, deep * 1.25];
+-            let scale = std::array::from_fn(|k| size[k] / (hi[k] - lo[k]));
+-            let offset = [-(lo[0] + hi[0]) * scale[0] * 0.5, -lo[1] * scale[1], -(lo[2] + hi[2]) * scale[2] * 0.5];
+-            geo::transform(&mut part.mesh, scale, offset);
+-            sh::rotate(&mut part.mesh, [0.0, 1.0, 0.0], yaw);
+-            sh::rotate(&mut part.mesh, [1.0, 0.0, 0.0], -0.11);
+-            geo::transform(&mut part.mesh, [1.0; 3], [x, height(x, z) - sink * 0.72, z]);
+-            if let Some(paint) = part.surface {
+-                let tint = paint.base_rgb().map(|channel| channel * 0.64);
+-                part.surface = Some(paint.scale(width * 0.38).tint(tint));
+-            } else {
+-                let [r, g, b, _] = part.color;
+-                part.mesh = thin_ink(&part.mesh);
+-                part.surface = Some(paint([r, g, b]));
++/// Fit individual courses against a dark cut surface so gaps read as joints.
++fn walls(bins: &mut PaintBins) {
++    for edge in 0..4 {
++        let yaw = edge as f32 * std::f32::consts::FRAC_PI_2;
++        let (sin, cos) = yaw.sin_cos();
++        let core = |t: f32| {
++            let [x, z] = edge_point(edge, t);
++            (x - 0.029 * sin, z - 0.029 * cos)
++        };
++        for i in 0..CELLS {
++            let (ax, az) = core(coord(i));
++            let (bx, bz) = core(coord(i + 1));
++            let a = [ax, 0.0, az];
++            let b = [bx, 0.0, bz];
++            let c = ground(bx, bz);
++            let d = ground(ax, az);
++            triangle(&mut bins[1], [a, b, c]);
++            triangle(&mut bins[1], [a, c, d]);
++        }
++        for row in 0..10 {
++            let step = if edge == 0 { 0.242 } else { 0.188 };
++            let mut cursor = if row % 2 == 0 { -HALF } else { -HALF - 0.13 };
++            for i in 0..16 {
++                let key = 8192 + edge as u32 * 2901 + row * 101 + i;
++                let end = cursor + sample(key, 2, 0.19, 0.47);
++                let l = cursor.max(-HALF);
++                let r = end.min(HALF);
++                cursor = end;
++                if r - l > 0.043 {
++                    let [x0, z0] = edge_point(edge, l + 0.02);
++                    let [x1, z1] = edge_point(edge, r - 0.02);
++                    let t = (l + r) * 0.5;
++                    let [x, z] = edge_point(edge, t);
++                    let seam = 0.057 * t + 0.029 * (t * 6.9 + edge as f32).sin();
++                    let floor = if row == 0 { 0.0 } else { (row as f32 * step + seam).max(0.0) };
++                    let limit = height(x0, z0).min(height(x1, z1));
++                    let roof = ((row + 1) as f32 * step + seam + sample(key, 3, -0.016, 0.012)).min(limit + 0.021);
++                    if roof - floor > 0.046 {
++                        let depth = sample(key, 4, 0.083, 0.14);
++                        let inset = depth * 0.34 + sample(key, 5, 0.003, 0.024);
++                        let cap = if roof + 0.06 >= limit { 5 } else { 4 };
++                        slate(bins, Plate {
++                            x: x - inset * sin, z: z - inset * cos, width: r - l - 0.018,
++                            depth, floor: floor + 0.006, roof, yaw: yaw + sample(key, 6, -0.10, 0.10),
++                        }, key, cap, 4);
++                    }
++                }
++                if r >= HALF { break }
+             }
+         }
+-        parts.extend(pieces);
+     }
+ }
+ 
+-fn debris(bins: &mut [MeshBuilder; 4]) {
+-    for i in 0..2300 {
+-        let [lx, lz, width, ..] = LEDGES[i as usize % LEDGES.len()];
+-        let (x, z) = if i % 3 == 0 {
+-            (sample(i, 0, -1.47, 1.47), sample(i, 1, -1.47, 1.47))
++fn grit(bins: &mut PaintBins) {
++    for i in 0..1930 {
++        let shelf = &SHELVES[i as usize % SHELVES.len()];
++        let (x, z) = if i % 4 == 0 {
++            (sample(i, 0, -1.45, 1.45), sample(i, 1, -1.42, 1.43))
+         } else {
+-            (lx + sample(i, 2, -width, width), lz + sample(i, 3, 0.10, 0.69))
++            (shelf.x + sample(i, 2, -0.61, 0.61) * shelf.width, shelf.front + sample(i, 3, 0.016, 0.42))
+         };
+         let edge = HALF - x.abs().max(z.abs());
+         if edge < 0.012 {
+             continue;
+         }
+-        let lane = smoothstep(0.2, 0.64, run(x, z).abs());
+-        let w = (0.006 + (0.042 + 0.028 * lane) * sample(i, 4, 0.0, 1.0).powi(9)).min(edge);
+-        let d = w * sample(i, 5, 0.54, 0.94);
+-        let h = w * sample(i, 6, 0.30, 0.70);
+-        let mut corners = [
+-            ground(x - w, z - d * 0.6),
+-            ground(x - w * 0.38, z + d),
+-            ground(x + w * 0.74, z + d * 0.65),
+-            ground(x + w * 0.64, z - d),
+-        ];
+-        for p in &mut corners {
+-            p[1] -= w * 0.10;
++        let w = (0.009 + 0.054 * sample(i, 4, 0.0, 1.0).powi(5)).min(edge);
++        let radius = w * sample(i, 5, 0.64, 0.96);
++        let angle = sample(i, 6, -1.2, 1.5);
++        let h = height(x, z);
++        let peak = [x - 0.13 * w, h + w * sample(i, 7, 0.47, 0.88), z - 0.19 * w];
++        let rim: [Point; 5] = std::array::from_fn(|j| {
++            let a = angle - j as f32 * std::f32::consts::TAU / 5.0;
++            let r = sample(i, j as u32 + 8, 0.73, 1.0);
++            [x + a.cos() * w * r, h - w * 0.23, z + a.sin() * radius * r]
++        });
++        for j in 0..5 {
++            let shade = if j < 2 { 5 } else { 2 + j % 3 };
++            triangle(&mut bins[shade], [peak, rim[j], rim[(j + 1) % 5]]);
+         }
+-        let a = [x - w * 0.21, height(x, z) + h, z + d * 0.06];
+-        let b = [x + w * 0.36, height(x, z) + h * 0.74, z - d * 0.23];
+-        let [p, q, r, s] = corners;
+-        triangle(&mut bins[2 + (i % 2) as usize], p, q, a);
+-        triangle(&mut bins[2], a, q, r);
+-        triangle(&mut bins[3], a, r, b);
+-        triangle(&mut bins[1], b, r, s);
+-        triangle(&mut bins[0], p, a, b);
+-        triangle(&mut bins[1], p, b, s);
+     }
+ }
+ 
+-fn runoff_marks(bins: &mut [MeshBuilder; 4]) {
+-    for i in 0..3600 {
++fn runoff_marks(bins: &mut PaintBins) {
++    for i in 0..4400 {
+         let x = sample(i, 20, -1.47, 1.47);
+-        let z = sample(i, 21, -1.47, 1.37);
+-        let flow = run(x, z);
+-        let gutter = noise::value2(flow * 17.0, z * 1.8, SEED).abs();
+-        if sample(i, 22, 0.0, 1.0) > 0.22 + 0.64 * gutter {
++        let z = sample(i, 21, -1.47, 1.36);
++        let f = flow(x, z);
++        let groove = noise::value2(f * 18.0, z * 1.9, SEED).abs();
++        if sample(i, 22, 0.0, 1.0) > 0.24 + 0.69 * groove {
+             continue;
+         }
+-        let len = sample(i, 23, 0.020, 0.122);
+-        let w = sample(i, 24, 0.0011, 0.0047);
+-        let drift = -len * (0.13 + 0.27 * (z * 1.3).cos()) + sample(i, 25, -0.013, 0.013);
+-        let p = |x, z| [x, height(x, z) + 0.0030, z];
+-        let shade = if i % 7 == 0 { 0 } else if i % 3 == 0 { 3 } else { 1 };
+-        triangle(&mut bins[shade], p(x - w, z), p(x + drift, z + len), p(x + w, z));
++        let len = sample(i, 23, 0.014, 0.125);
++        let w = sample(i, 24, 0.0015, 0.0060);
++        let drift = -len * (0.11 + 0.27 * (z * 1.43).cos()) + sample(i, 25, -0.012, 0.012);
++        let p = |x, z| [x, height(x, z) + 0.0025, z];
++        let tone = if i % 10 == 0 { 6 } else if i % 3 == 0 { 2 } else { 4 };
++        triangle(&mut bins[tone], [p(x - w, z), p(x + drift, z + len), p(x + w, z)]);
+     }
+ }
+ 
+-fn verge(bins: &mut [MeshBuilder; 4]) {
+-    for i in 0..150 {
+-        let rear = i < 91;
+-        let z = if rear { sample(i, 28, -1.49, -1.26) } else { sample(i, 29, -1.42, 1.31) };
+-        let x = if rear {
+-            sample(i, 30, -1.47, 1.47)
+-        } else {
+-            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+-            side * sample(i, 30, 1.30, 1.48)
+-        };
+-        if !rear && noise::value2(z * 3.2, x, SEED + 82) < -0.19 {
++fn blade_face(mesh: &mut MeshBuilder, [a, b, c]: [Point; 3]) {
++    triangle(mesh, [a, b, c]);
++    triangle(mesh, [c, b, a]);
++}
++
++fn verge(bins: &mut PaintBins) {
++    for i in 0..244 {
++        let crest = i < 158;
++        let side = if i % 4 == 0 { 1.0 } else { -1.0 };
++        let x = if crest { sample(i, 31, -1.47, 1.47) } else { side * sample(i, 31, 1.18, 1.48) };
++        let z = if crest { sample(i, 30, -1.48, -1.15) } else { sample(i, 30, -1.24, 1.29) };
++        if !crest && noise::value2(z * 3.2, x, SEED + 82) < 0.11 {
+             continue;
+         }
+-        for j in 0..sample(i, 31, 5.0, 14.0) as u32 {
+-            let k = i * 19 + j;
+-            let x = x + sample(k, 32, -0.055, 0.055);
+-            let z = z + sample(k, 33, -0.034, 0.034);
+-            let [x, y, z] = ground(x, z);
+-            let h = sample(k, 34, 0.023, 0.104);
+-            let w = sample(k, 35, 0.0024, 0.0070);
+-            let bend = sample(k, 36, -0.088, 0.076);
+-            let lean = h * 0.90 + 0.032;
+-            let a = [x - w, y, z];
+-            let b = [x + w, y, z + w];
+-            let c = [x + bend * 0.49 + w * 0.42, y + h * 0.75, z + lean * 0.52];
+-            let d = [x + bend, y + h * 0.88, z + lean];
+-            triangle(&mut bins[1], a, b, c);
+-            triangle(&mut bins[1], c, b, a);
+-            let tone = if k % 3 == 0 { 3 } else { 2 };
+-            triangle(&mut bins[tone], a, c, d);
+-            triangle(&mut bins[tone], d, c, a);
++        let count = sample(i, 32, 8.0, 19.0) as u32;
++        for j in 0..count {
++            let key = i * 19 + j;
++            let x = x + sample(key, 33, -0.039, 0.039);
++            let z = z + sample(key, 34, -0.030, 0.030);
++            let y = height(x, z) + if crest { 0.012 } else { 0.001 };
++            let h = sample(key, 35, 0.031, 0.137);
++            let w = sample(key, 36, 0.0011, 0.0037);
++            let sway = sample(key, 37, -0.070, 0.079);
++            let lean = h * 0.74 + 0.024;
++            let (sin, cos) = sample(key, 38, -1.35, 1.35).sin_cos();
++            let a = [x - w * cos, y, z - w * sin];
++            let b = [x + w * cos, y, z + w * sin];
++            let mid = [x + sway * 0.40, y + h * 0.65, z + lean * 0.37];
++            let c = [mid[0] + w * cos * 0.65, mid[1], mid[2] + w * sin * 0.65];
++            let d = [mid[0] - w * cos * 0.65, mid[1], mid[2] - w * sin * 0.65];
++            let tip = [x + sway, y + h * 0.89, z + lean];
++            blade_face(&mut bins[1], [a, b, c]);
++            blade_face(&mut bins[2], [a, c, d]);
++            let tone = if key % 6 == 0 { 2 } else if key % 3 == 0 { 5 } else { 4 };
++            blade_face(&mut bins[tone], [d, c, tip]);
+         }
+     }
+ }
+@@ -288,22 +374,17 @@ fn paint(rgb: [f32; 3]) -> Surface {
+         .set_colour(2, rgb)
+ }
+ 
+-/// Both the scene and the native counter use this default high-tier assembly.
++/// Both the scene and the native counter use this default High-tier assembly.
+ pub fn lay() -> Vec<Part> {
+-    let earth = crate::soil::gothic::ground().extras(0).number(6, 0.43);
+-    let mut parts = vec![Part::surfaced(top().finish(), earth.tint([0.117, 0.116, 0.132]))];
+-    bedrock(&mut parts);
+-    let mut walls_mesh = std::array::from_fn(|_| MeshBuilder::new());
+-    walls(&mut walls_mesh);
+-    let mut small = std::array::from_fn(|_| MeshBuilder::new());
+-    debris(&mut small);
+-    runoff_marks(&mut small);
+-    verge(&mut small);
+-    let wall_paints = [[0.019, 0.020, 0.027], [0.046, 0.048, 0.062], [0.062, 0.064, 0.080], [0.076, 0.077, 0.094]];
+-    let small_paints = [INK, [0.071, 0.074, 0.093], [0.125, 0.130, 0.155], [0.199, 0.200, 0.225]];
+-    for (mesh, tint) in walls_mesh.into_iter().zip(wall_paints).chain(small.into_iter().zip(small_paints)) {
+-        parts.push(Part::surfaced(mesh.finish(), paint(tint)));
+-    }
++    let earth = crate::soil::gothic::ground().extras(0).number(6, 0.52);
++    let mut parts = vec![Part::surfaced(terrain(), earth.tint([0.123, 0.122, 0.139]))];
++    let mut bins = std::array::from_fn(|_| MeshBuilder::new());
++    shelves(&mut bins);
++    walls(&mut bins);
++    grit(&mut bins);
++    runoff_marks(&mut bins);
++    verge(&mut bins);
++    parts.extend(bins.into_iter().zip(PALETTE).map(|(mesh, rgb)| Part::surfaced(mesh.finish(), paint(rgb))));
+     parts
+ }
+ 
+@@ -312,10 +393,12 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn folded_rocks_are_present_in_the_scar() {
+-        let mut ledges = Vec::new();
+-        bedrock(&mut ledges);
+-        assert!(ledges.len() >= LEDGES.len());
+-        assert!(ledges.iter().all(|part| part.mesh.triangles() > 0));
++    fn terraces_have_broad_caps_and_dark_recesses() {
++        let mut bins = std::array::from_fn(|_| MeshBuilder::new());
++        shelves(&mut bins);
++        assert!(bins[5].mesh.triangles() > 250);
++        assert!(bins[0].mesh.triangles() > 250);
++        assert!(height(-0.96, -0.62) > height(0.0, -0.62) + 0.29);
++        assert!(lay().iter().map(|p| p.mesh.triangles()).sum::<u32>() <= 100_000);
+     }
+ }
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/scarg.rs b/examples/proc-field/kits/evani-kit-proc-field/src/scarg.rs
+index bb004ebe1189cc328045c74ac0460ddf177146ae..68bf3406bc68e3e00b15e645d8b11bdfd1fe46b2 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/scarg.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/scarg.rs
+@@ -33,9 +33,9 @@ pub fn build(kit: &mut PluginContext) -> Result<(), PluginError> {
+     let pitch = kit.param_f32(p("pitch", 33.0, 1.0, 89.0).describe("Orbit elevation in degrees"))?;
+     let distance = kit.param_f32(p("distance", 9.98, 2.0, 20.0).describe("Distance from the bank in metres"))?;
+     let aim = kit.param_f32(p("aim", 0.61, 0.0, 2.0).describe("Height of the aim in metres"))?;
+-    let fill = kit.param_f32(p("fill", 0.45, 0.0, 2.0).describe("Neutral studio fill"))?;
+-    let key = kit.param_f32(p("key", 2.27, 0.0, 8.0).describe("Soft studio key"))?;
+-    let ink = kit.param_f32(p("ink", 0.71, 0.0, 1.0).describe("Outline strength"))?;
++    let fill = kit.param_f32(p("fill", 0.33, 0.0, 2.0).describe("Neutral studio fill"))?;
++    let key = kit.param_f32(p("key", 2.46, 0.0, 8.0).describe("Soft studio key"))?;
++    let ink = kit.param_f32(p("ink", 0.87, 0.0, 1.0).describe("Outline strength"))?;
+     kit.resource(Scar {
+         view, yaw, pitch, distance, aim, fill, key, ink,
+         tier: None, settings: [f32::NAN; 3], model: None,
+@@ -69,13 +69,13 @@ fn studio(reg: &mut ParamRegistry, [fill, key, ink]: [f32; 3]) {
+         ("render.clear_color", Color([0.35, 0.36, 0.39])),
+         ("render.exposure", F32(0.78)),
+         ("render.saturation", F32(0.88)),
+-        ("render.ao.strength", F32(0.67)),
++        ("render.ao.strength", F32(0.79)),
+         ("render.ao.radius", F32(0.14)),
+         ("render.ibl.strength", F32(0.36)),
+         ("render.ibl.specular", F32(0.03)),
+         ("render.shadow_tint_strength", F32(0.0)),
+         ("look.stylizedpbr.env_spec", F32(0.03)),
+-        ("look.stylizedpbr.wrap", F32(0.19)),
++        ("look.stylizedpbr.wrap", F32(0.11)),
+         ("look.stylizedpbr.rim", F32(0.0)),
+         ("look.stylizedpbr.haze_near", F32(10.0)),
+         ("look.stylizedpbr.haze_far", F32(20.0)),
+@@ -84,10 +84,10 @@ fn studio(reg: &mut ParamRegistry, [fill, key, ink]: [f32; 3]) {
+         ("fx.shadows.strength", F32(0.85)),
+         ("fx.outline.enabled", Bool(ink > 0.0)),
+         ("fx.outline.color", Color([0.009, 0.010, 0.016])),
+-        ("fx.outline.thickness", F32(1.0)),
++        ("fx.outline.thickness", F32(1.15)),
+         ("fx.outline.strength", F32(ink)),
+         ("fx.outline.depth_sensitivity", F32(0.30)),
+-        ("fx.outline.crease", F32(0.26)),
++        ("fx.outline.crease", F32(0.34)),
+         ("fx.vignette.intensity", F32(0.05)),
+         ("kit.proc_field.facet_floor.on", Bool(true)),
+         ("kit.proc_field.facet_floor.broad", F32(0.0)),

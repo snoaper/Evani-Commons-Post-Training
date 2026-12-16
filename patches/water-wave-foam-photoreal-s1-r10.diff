@@ -1,0 +1,879 @@
+diff --git a/crates/evani-procedural-lib/src/foam.rs b/crates/evani-procedural-lib/src/foam.rs
+index 4f8719fb33fc0ad9243e93fdafe613ca1a0f710b..d4d18e057efb49a44b3a2cb0f063654d10fcd191 100644
+--- a/crates/evani-procedural-lib/src/foam.rs
++++ b/crates/evani-procedural-lib/src/foam.rs
+@@ -4,8 +4,9 @@
+ //! foam walls round packed, rounded cells (holes) of every size, the thicker
+ //! walls full of small bubbles, mottled white and grey in small puffs. From
+ //! about two and a half metres back it breaks up, ragged, in tongues and
+-//! bays, into an irregular lace along curving wave crests, greying with
+-//! distance and gone by about 10 m; further back only faint, thin, broken
++//! bays, into a lace of curving white walls round round pools of every size;
++//! behind that, lumpy white streaks lie along the curving wave crests,
++//! greying and thinning with distance; further back only faint, thin, broken
+ //! grey lines are left along the crests, fading out at `reach`.
+ //!
+ //! The foam is a film in the water's own surface, no thicker than a sheet of
+@@ -25,15 +26,18 @@
+ //! domes, and wet glints catch the light here and there. Its outlines and tone edges are placed where its fields really
+ //! cross each grid edge (not where a straight line between the grid's
+ //! nodes would), so they follow smooth curves with no stair steps, and its
+-//! edges are ragged at every scale, never long and even. Behind it, from
+-//! about two and a quarter metres back, a lace lies in streaks and arcs
+-//! along the wave crests: threads of foam along the curving walls of cells
+-//! about 18 cm across, a pixel to six wide, thicker along the streaks and
+-//! close behind the dense foam, a few walls gone (cells run together), each
+-//! thread over a fainter, wider film it fades into the water through, and in
+-//! the streaks' fullest parts a finer net of cells a third the size inside
+-//! them; every cell of it a closed loop, keeping clear of the patch's own
+-//! foam; one layer, never water over foam. The patch's holes are drawn
++//! edges are ragged at every scale, never long and even. Behind it
++//! ([`Field::band`], cut the same way in four tones): close behind the dense
++//! foam, a lace of foam walls round round pools packed close ([`pools`]:
++//! 8 to 25 cm across, smaller ones in its thick knots), thin between two
++//! pools, thick knots where three meet, gone where two run into one, white
++//! with a thin grey rim, thinning out as the pools grow; and along each wave
++//! crest a streak's body 8 to 45 cm across, lumpy (knots and necks, broken
++//! off here and there), white in its middle, its frayed edges thinning to a
++//! grey film, holed by small pools close in. Round the streaks, lines of
++//! foam along the zero lines of smooth, warped noises ([`strands`]): broken
++//! strands beside them and loops of thread breaking into dots, so nothing
++//! of it runs straight; one layer, never water over foam. The patch's holes are drawn
+ //! over the sheet, always wholly inside it (at its edge they shrink): each
+ //! the Voronoi cell of a jittered grid inset by half a wall's width (never
+ //! under about three pixels), rounded into a smooth blob
+@@ -45,8 +49,8 @@
+ //! further into the hole towards their inner edge (the light shades them
+ //! darker towards the water, so the steps blend into a ramp), round the
+ //! water (a touch milky, as in a photo of fresh foam) or, now and then,
+-//! round a thin grey film over the hole. Further back the crest lines are
+-//! short, broken dashes, and all over the far water many faint, wavy,
++//! round a thin grey film over the hole. Further back the streaks are
++//! broken lines along the crests, and all over the far water faint, wavy,
+ //! broken lines of old foam, fainter towards `reach`.
+ //!
+ //! The grid follows the view the foam is laid out for (a player standing
+@@ -59,9 +63,9 @@
+ //! (a few centimetres), only the foam's staging. The front of the plot is +z
+ //! (the plot's `size` square is centred on the origin).
+ //!
+-//! Written fresh for Evani.Dev (marching triangles, jittered-grid cells,
+-//! Voronoi insets, smooth minimums, Fourier smoothing and bubble packing
+-//! are standard techniques); nothing copied.
++//! Written fresh for Evani.Dev (marching triangles and squares,
++//! jittered-grid cells, Voronoi insets, smooth minimums, Fourier smoothing
++//! and bubble packing are standard techniques); nothing copied.
+ 
+ use std::collections::HashMap;
+ 
+@@ -919,11 +923,6 @@ impl Field {
+         self.crest(wx, wz)
+     }
+ 
+-    /// The lace field (warped): its zero lines are the finer net.
+-    fn lace_net(&self, wx: f32, wz: f32) -> f32 {
+-        fbm(wx * 0.6, wz * 1.05, self.seed ^ 0x51, 2)
+-    }
+-
+     /// The faint far lines' field (warped): its lines at three levels lie
+     /// across the view, wavering.
+     fn ripple_lines(&self, wx: f32, wz: f32) -> f32 {
+@@ -935,110 +934,110 @@ impl Field {
+         (0.32 - 0.0065 * d) - fbm(wx * 0.11, wz * 0.28, self.seed ^ 0x43, 2)
+     }
+ 
+-    /// How much of the middle distance's lace web is at (x, z), `d` back (0
+-    /// none, about 1 full): in winding bands along the crest lines, 12 to
+-    /// 52 cm either side of them, patchy and broken here and there, and
+-    /// thinner along about half of the finer lace net's lines; up to 4.6 m
+-    /// back, close behind the dense foam, nearly everywhere.
+-    fn web_mask(&self, x: f32, z: f32, d: f32) -> f32 {
+-        let s = self.seed;
+-        let (wx, wz) = self.warp(x, z);
+-        let c = self.crest(wx, wz);
+-        let e = 0.08;
+-        let gx = (self.crest_at(x + e, z) - self.crest_at(x - e, z)) / (2.0 * e);
+-        let gz = (self.crest_at(x, z + e) - self.crest_at(x, z - e)) / (2.0 * e);
+-        let off = c.abs() / (gx * gx + gz * gz).sqrt().max(0.02);
+-        let wide = 0.1 + 0.32 * (0.5 + 0.5 * fbm(wx * 0.3, wz * 0.55, s ^ 0x84, 2));
+-        let near = 1.0 - smoothstep(0.35 * wide, wide, off);
+-        let on = smoothstep(-0.12, 0.08, self.crest_gap(wx, wz, d) + 0.12);
+-        let patchy = smoothstep(-0.3, 0.3, fbm(wx * 0.5, wz * 1.0, s ^ 0x85, 2));
+-        // And thinner lace along the finer net's lines, 6 to 24 cm either
+-        // side of them, on about half their length: the web across the
+-        // water between the crests.
+-        let l = self.lace_net(wx, wz);
+-        let lx = (self.lace_at(x + e, z) - self.lace_at(x - e, z)) / (2.0 * e);
+-        let lz = (self.lace_at(x, z + e) - self.lace_at(x, z - e)) / (2.0 * e);
+-        let off2 = l.abs() / (lx * lx + lz * lz).sqrt().max(0.05);
+-        let wide2 = 0.06 + 0.15 * (0.5 + 0.5 * fbm(wx * 0.45, wz * 0.8, s ^ 0x88, 2));
+-        let near2 = 1.0 - smoothstep(0.35 * wide2, wide2, off2);
+-        let here2 = smoothstep(-0.05, 0.3, fbm(wx * 0.35, wz * 0.7, s ^ 0x87, 2));
+-        // Close behind the dense foam, the web almost everywhere: the
+-        // pools of water left as the foam breaks up.
+-        let close = (1.0 - smoothstep(2.9, 3.9, d))
+-            * smoothstep(-0.1, 0.3, fbm(wx * 0.6, wz * 1.1, s ^ 0x89, 2));
+-        (near * on * (0.3 + 0.7 * patchy))
+-            .max(0.75 * near2 * here2)
+-            .max(0.55 * close)
+-    }
+-
+-    /// Where (x, z) lies in the space of the lace's cells: the crest lines'
+-    /// warp, over the cells' size, bent again by a warp of the cells' own so
+-    /// their walls curve.
+-    fn cell_uv(&self, x: f32, z: f32, cell: f32) -> [f32; 2] {
+-        let s = self.seed;
+-        let (wx, wz) = self.warp(x, z);
+-        let (u, v) = (wx / cell, wz / cell);
+-        [
+-            u + 0.38 * fbm(u * 0.9, v * 0.9, s ^ 0x8a, 2),
+-            v + 0.38 * fbm(u * 0.9 + 5.3, v * 0.9, s ^ 0x8b, 2),
+-        ]
+-    }
+-
+-    /// One piece of a lace cell's wall, from `a` to `b`: a ribbon of foam
+-    /// over a wider, fainter one (the grey film its edge fades through),
+-    /// where the web's bands lie and the fresh patch's foam is not.
+-    #[allow(clippy::too_many_arguments)]
+-    fn thread(&self, tones: &mut Tones, a: [f32; 2], b: [f32; 2], cell: f32, net: usize, m: f32) {
+-        let (x, z) = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]));
++    /// The streaks' lace loops' field (warped) `d` back: its lines at two
++    /// levels are curving loops of thread round small pools, about 25 to
++    /// 40 cm across close behind the fresh patch, coarser further back (so
++    /// they stay a few pixels across on screen).
++    fn loops(&self, wx: f32, wz: f32, d: f32) -> f32 {
++        let q = 3.2 / (1.0 + 0.06 * d);
++        fbm(wx * q, wz * 1.3 * q, self.seed ^ 0x91, 2)
++    }
++
++    /// The streaks' filled foam at (x, z), cut by the grid as the fresh
++    /// patch is (its outline in metres, positive in the foam; an unused film
++    /// outline; its thickness, 0..1): along each wave crest a body of foam
++    /// 8 to 45 cm across, lumpy (knots and thin necks, broken off here and
++    /// there), white in its middle and thinning to a grey film at its edges,
++    /// holed by small pools of every size (its lace); and close behind the
++    /// fresh patch a lace of foam walls round curving cells about 22 cm
++    /// across, thick knots where three meet, thin threads between, some
++    /// walls gone. None over the fresh patch's own foam.
++    fn band(&self, x: f32, z: f32) -> [f32; 3] {
++        const NONE: [f32; 3] = [-1.0, 1.0, 0.0];
+         let d = self.back(z);
+-        if d < WEB_D0 || x.abs() > 0.97 * self.spread(d) {
+-            return;
+-        }
+-        let [o, _, t] = self.at(x, z);
+-        if o > -0.03 && t >= LEVELS[0] {
+-            return;
++        if self.lace <= 0.0 || !(STREAK_D0..=BAND_D1).contains(&d) {
++            return NONE;
+         }
+-        let s = self.seed ^ (net as u32 * 0x1f00);
+-        let uv = self.cell_uv(x, z, cell);
+-        // How nearly it runs along the crest lines (the streaks' way):
+-        // those walls a little wider, so the lace is drawn out along them.
+-        let e = 0.08;
+-        let gx = self.crest_at(x + e, z) - self.crest_at(x - e, z);
+-        let gz = self.crest_at(x, z + e) - self.crest_at(x, z - e);
+-        let (sx, sz) = (b[0] - a[0], b[1] - a[1]);
+-        let across = ((sx * gx + sz * gz)
+-            / ((sx * sx + sz * sz) * (gx * gx + gz * gz)).sqrt().max(1e-9))
+-        .abs();
+-        let orient = 1.0 - smoothstep(0.35, 0.9, across);
+-        let along = 0.5 + 0.5 * fbm(uv[0] * 1.7, uv[1] * 1.7, s ^ 0x8d, 2);
+-        // A few walls gone: two cells run into one, a loose end tapers.
+-        let gate = smoothstep(-0.5, -0.25, fbm(uv[0] * 0.8, uv[1] * 0.8, s ^ 0x8e, 2));
+-        let far = smoothstep(4.0, 9.0, d);
+-        // Its width in pixels.
+-        let close = 1.0 - smoothstep(2.6, 4.5, d);
+-        let w = (0.7 + 2.3 * m + 1.4 * along)
+-            * (0.65 + 0.35 * orient)
+-            * gate
+-            * (1.0 - 0.3 * far)
+-            * (1.0 + 0.45 * close)
+-            * if net == 0 { 1.0 } else { 0.85 };
+-        if w < 0.7 {
+-            return;
+-        }
+-        let body = (0.17 + 0.22 * m + 0.06 * along) * (1.0 - 0.35 * far);
+-        let lift = 0.0016 + 0.00025 * d;
+-        if w > 2.8 {
+-            tones.ribbon(0, a, b, w + 2.0, lift, self.seed);
+-        }
+-        if let Some(tone) = Tones::tone_of(if w > 1.6 { body } else { 0.6 * body }) {
+-            tones.ribbon(tone, a, b, w, lift + 0.0004, self.seed);
++        let s = self.seed;
++        // Keep clear of the fresh patch's own foam (one layer).
++        let clear = if d < self.patch_end() + 0.3 {
++            -(self.at(x, z)[0] + 0.03)
++        } else {
++            1.0
++        };
++        if clear < -0.2 {
++            return NONE;
+         }
+-    }
+-
+-    /// The lace field at (x, z), unwarped.
+-    fn lace_at(&self, x: f32, z: f32) -> f32 {
+         let (wx, wz) = self.warp(x, z);
+-        self.lace_net(wx, wz)
++        let q = 1.0 / (1.0 + 0.06 * d);
++        let grow = smoothstep(STREAK_D0, STREAK_D0 + 0.5, d);
++        // The streak's body along the crest line: how far (m) from it.
++        let c = self.crest(wx, wz);
++        let e = 0.05;
++        let gx = (self.crest(wx + e, wz) - self.crest(wx - e, wz)) / (2.0 * e);
++        let gz = (self.crest(wx, wz + e) - self.crest(wx, wz - e)) / (2.0 * e);
++        // Its edges frayed and ragged at a few centimetres (in plain ground
++        // coordinates, so the frills keep their shape).
++        let rag = 0.45 * fbm(x * 13.0, z * 13.0, s ^ 0x9d, 2)
++            + 0.2 * fbm(x * 30.0, z * 30.0, s ^ 0x9e, 1);
++        let off = c.abs() / (gx * gx + gz * gz).sqrt().max(0.05) * (1.0 + rag).max(0.4);
++        let lump = (0.5 + 0.6 * fbm(wx * 3.2 * q, wz * 4.5 * q, s ^ 0x4b, 2)).clamp(0.0, 1.0);
++        let on = smoothstep(-0.1, 0.08, self.crest_gap(wx, wz, d) + 0.04)
++            * smoothstep(-0.38, -0.12, fbm(wx * 3.0 * q, wz * 4.0 * q, s ^ 0x4d, 1));
++        let clump = smoothstep(0.05, 0.45, fbm(wx * 0.35, wz * 0.7, s ^ 0x44, 3));
++        let hw = (0.03 + 0.17 * lump * lump + 0.05 * clump)
++            * on
++            * grow
++            * self.lace.min(1.5)
++            * (1.0 - 0.45 * smoothstep(7.0, BAND_D1, d));
++        let (body, hw) = if hw > 1e-3 {
++            (1.0 - off / hw, hw)
++        } else {
++            (-1.0, 1e-3)
++        };
++        // Its pools: cells 9 to 16 cm, a pool in the middle of most of them,
++        // bigger in its knots.
++        let cell = 0.09 + 0.07 * lump;
++        let (f1, f2) = noise::cells2(x / cell, z / cell, s ^ 0x95);
++        let r = (0.18 + 0.3 * lump * smoothstep(0.1, 0.6, body)) * (1.0 - smoothstep(3.4, 5.0, d));
++        let mut outline = (body * hw).min((f1 - r) * cell);
++        let mut t = (0.2
++            + 0.7 * smoothstep(0.0, 0.6, body) * (0.6 + 0.4 * lump)
++            + 0.14 * (1.0 - smoothstep(0.0, 0.3, f2 - f1))
++            + 0.08 * fbm(x * 9.0, z * 9.0, s ^ 0x96, 1))
++            * smoothstep(-0.02, 0.35, body)
++            * (1.0 - 0.35 * smoothstep(6.0, BAND_D1, d));
++        // Close behind the fresh patch, the lace it breaks up into.
++        let close = (1.0 - smoothstep(3.2, 4.5, d))
++            * smoothstep(-0.25, 0.2, fbm(wx * 0.6, wz * 1.1, s ^ 0x89, 2))
++            * grow;
++        if close > 0.02 {
++            const LC: f32 = 0.2;
++            let (u, v) = (x / LC, z / LC);
++            let (u, v) = (
++                u + 0.18 * fbm(u * 1.1, v * 1.1, s ^ 0x98, 2),
++                v + 0.18 * fbm(u * 1.1 + 4.1, v * 1.1, s ^ 0x99, 2),
++            );
++            // The pools grow as the lace thins out, its walls thinning to
++            // threads and breaking.
++            let p = pools(u, v, 0.08 + 0.18 * (1.0 - close), s ^ 0x97);
++            // ...and smaller ones in its thick knots.
++            let p = if p > 0.1 {
++                p.min(0.1 + 0.38 * pools(u * 2.6 + 0.5, v * 2.6, 0.04, s ^ 0x9c))
++            } else {
++                p
++            };
++            let lo = (p * LC).min((close - 0.15) * 0.3);
++            if lo > outline {
++                outline = lo;
++                t = t.max(
++                    0.12 + (0.32 + 0.4 * close) * smoothstep(0.0, 0.07, p)
++                        + 0.16 * smoothstep(0.1, 0.3, p)
++                        + 0.06 * fbm(x * 11.0, z * 11.0, s ^ 0x9b, 1),
++                );
++            }
++        }
++        [outline.min(clear), 1.0, t.clamp(0.0, 0.95)]
+     }
+ 
+     /// How far back from the front (m).
+@@ -1073,11 +1072,10 @@ impl Field {
+         );
+         let (f1, f2) = noise::cells2(u, v, s ^ 0x66);
+         let wall = 1.0 - smoothstep(0.0, 0.25, f2 - f1);
+-        (0.06
+-            + 0.36 * smoothstep(0.0, 0.7, full)
+-            + 0.06 * fbm(x * 1.7, z * 1.7, s ^ 0x64, 2)
+-            + 0.18 * fbm(x * 9.0, z * 9.0, s ^ 0x65, 1)
+-            + 0.24 * wall)
++        (0.1 + 0.4 * smoothstep(0.0, 0.7, full)
++            + 0.03 * fbm(x * 1.7, z * 1.7, s ^ 0x64, 2)
++            + 0.1 * fbm(x * 9.0, z * 9.0, s ^ 0x65, 1)
++            + 0.22 * wall)
+             .clamp(0.0, 1.0)
+     }
+ 
+@@ -1818,226 +1816,81 @@ const RUN: u32 = 5;
+ /// The fresh patch grid's columns across the fan (at High)...
+ const PATCH_COLUMNS: f32 = 140.0;
+ /// ...and its rows' spacing on screen (pixels, at High).
+-const PATCH_PITCH: f32 = 9.0;
+-
+-/// The middle distance's lace: from and to how far back (m)...
+-const WEB_D0: f32 = 2.2;
+-const WEB_D1: f32 = 9.0;
+-/// ...the grid its walls are traced on: columns across the fan and rows'
+-/// spacing on screen (pixels), at High...
+-const WEB_COLUMNS: f32 = 280.0;
+-const WEB_PITCH: f32 = 6.0;
+-/// ...and its cells (m across; the perspective makes them smaller on
+-/// screen further back).
+-const WEB_CELL: f32 = 0.18;
+-
+-/// The foam's own bands: each of [`LEVELS`] in its own tone.
+-fn default_bands() -> Vec<(f32, usize)> {
+-    LEVELS.iter().enumerate().map(|(i, &l)| (l, i)).collect()
+-}
+-
+-/// The lace of the middle distance (about 2.2 to 9 m back): threads of foam
+-/// along the walls of cells about 18 cm across, where the web's bands lie
+-/// ([`Field::web_mask`]). The cells are a jittered grid's Voronoi cells in a
+-/// space bent by a warp of their own, so every wall curves; their walls are
+-/// traced on a grid of about [`WEB_PITCH`] pixels (where two neighbouring
+-/// grid nodes lie in different cells, the wall crosses the edge between
+-/// them, placed exactly; where three or four cells meet in a grid square,
+-/// their walls join in its middle). Each piece of wall is a ribbon a pixel
+-/// to five wide, wider where the web is fuller and thicker and thinner along
+-/// its length, about a third of the walls tapering out and gone (cells run
+-/// together, loose ends), and under each a wider, fainter ribbon: the grey
+-/// film a thread's edge fades into the water through. The threads grey
+-/// further back. One layer: none where the fresh patch's own foam is.
+-fn lace_threads(f: &Field, k: f32, tones: &mut Tones) {
+-    if f.lace <= 0.0 || k <= 0.0 {
+-        return;
+-    }
+-    let d1 = WEB_D1.min(f.reach);
+-    if d1 <= WEB_D0 + 0.5 {
+-        return;
+-    }
+-    let s = f.seed;
+-    let mut ds = vec![WEB_D0];
+-    let mut d = WEB_D0;
+-    while d < d1 - 1e-4 {
+-        d = (d + (WEB_PITCH * px(d).1 / k).max(0.002)).min(d1);
+-        ds.push(d);
+-    }
+-    let n = ((WEB_COLUMNS * k).round() as usize).max(32);
+-    for (net, cell, salt) in [(0usize, WEB_CELL, 0x8cu32), (1, WEB_CELL / 2.8, 0x9c)] {
+-        let (segs, middles) = web_walls(f, &ds, n, cell, s ^ salt);
+-        // Each cell's share of the web, at its middle.
+-        let mut ms: HashMap<(i32, i32), f32> = HashMap::with_capacity(middles.len());
+-        for (id, c) in &middles {
+-            let (x, z) = (c[0] / c[2], c[1] / c[2]);
+-            let d = f.back(z);
+-            let m = f.web_mask(x, z, d)
+-                * smoothstep(WEB_D0, WEB_D0 + 0.4, d)
+-                * (1.0 - smoothstep(WEB_D1 - 2.5, WEB_D1, d))
+-                * f.lace.min(1.5);
+-            let m = if net == 0 {
+-                m
+-            } else {
+-                smoothstep(0.5, 0.95, m)
+-            };
+-            ms.insert(*id, m);
+-        }
+-        for (a, b, c1, c2) in segs {
+-            let m = ms
+-                .get(&c1)
+-                .copied()
+-                .unwrap_or(0.0)
+-                .max(ms.get(&c2).copied().unwrap_or(0.0));
+-            if m >= 0.08 {
+-                f.thread(tones, a, b, cell, net, m);
+-            }
+-        }
+-    }
+-}
+-
+-/// A piece of a lace cell's wall: its two ends and the two cells it parts.
+-type Wall = ([f32; 2], [f32; 2], (i32, i32), (i32, i32));
+-
+-/// The walls of the lace's cells (`cell` m across, sites seeded `seed`)
+-/// traced on the grid of rows `ds` and `n` columns across the fan: where two
+-/// neighbouring nodes lie in different cells, the wall crosses the edge
+-/// between them where the two sites are equally far; where three or four
+-/// cells meet in a grid square, their walls join in its middle.
+-#[allow(clippy::type_complexity)]
+-fn web_walls(
+-    f: &Field,
+-    ds: &[f32],
+-    n: usize,
+-    cell: f32,
+-    s: u32,
+-) -> (Vec<Wall>, HashMap<(i32, i32), [f32; 3]>) {
+-    let row = n + 1;
+-    // Each node: where it is, where it lies in the cells' space and the
+-    // cell it is in.
+-    let mut nodes: Vec<([f32; 2], [f32; 2], (i32, i32))> = Vec::with_capacity(ds.len() * row);
+-    // Each cell's nodes, summed (x, z, count): its middle.
+-    let mut middles: HashMap<(i32, i32), [f32; 3]> = HashMap::new();
+-    for &d in ds {
+-        let w = f.spread(d);
+-        let z = f.half - d;
+-        for i in 0..=n {
+-            let x = (i as f32 / n as f32 * 2.0 - 1.0) * w;
+-            let uv = f.cell_uv(x, z, cell);
+-            let id = web_site(uv, s);
+-            let c = middles.entry(id).or_insert([0.0; 3]);
+-            *c = [c[0] + x, c[1] + z, c[2] + 1.0];
+-            nodes.push(([x, z], uv, id));
+-        }
+-    }
+-    let mut segs: Vec<Wall> = Vec::new();
+-    for j in 0..ds.len() - 1 {
+-        for i in 0..n {
+-            let q = [
+-                j * row + i,
+-                j * row + i + 1,
+-                (j + 1) * row + i + 1,
+-                (j + 1) * row + i,
+-            ];
+-            let cs = q.map(|k| nodes[k]);
+-            if cs.iter().all(|c| c.2 == cs[0].2) {
+-                continue;
+-            }
+-            // Where the wall crosses each edge whose two ends lie in
+-            // different cells: where the two sites are equally far.
+-            let mut cross: Vec<([f32; 2], (i32, i32), (i32, i32))> = Vec::with_capacity(4);
+-            for e in 0..4 {
+-                let (a, b) = (cs[e], cs[(e + 1) % 4]);
+-                if a.2 == b.2 {
+-                    continue;
+-                }
+-                let (sa, sb) = (web_point(a.2, s), web_point(b.2, s));
+-                let gap = |uv: [f32; 2]| {
+-                    ((uv[0] - sa[0]).powi(2) + (uv[1] - sa[1]).powi(2)).sqrt()
+-                        - ((uv[0] - sb[0]).powi(2) + (uv[1] - sb[1]).powi(2)).sqrt()
+-                };
+-                let (ga, gb) = (gap(a.1), gap(b.1));
+-                let t = if (ga - gb).abs() > 1e-9 {
+-                    (ga / (ga - gb)).clamp(0.0, 1.0)
+-                } else {
+-                    0.5
+-                };
+-                cross.push((
+-                    [
+-                        a.0[0] + (b.0[0] - a.0[0]) * t,
+-                        a.0[1] + (b.0[1] - a.0[1]) * t,
+-                    ],
+-                    a.2,
+-                    b.2,
+-                ));
+-            }
+-            let mut ids: Vec<(i32, i32)> = cs.iter().map(|c| c.2).collect();
+-            ids.sort_unstable();
+-            ids.dedup();
+-            if ids.len() == 2 && cross.len() == 2 {
+-                segs.push((cross[0].0, cross[1].0, cross[0].1, cross[0].2));
+-            } else if ids.len() == 2 && cross.len() == 4 {
+-                segs.push((cross[0].0, cross[1].0, cross[0].1, cross[0].2));
+-                segs.push((cross[2].0, cross[3].0, cross[2].1, cross[2].2));
+-            } else if cross.len() >= 2 {
+-                let m = cross.len() as f32;
+-                let mid = cross
+-                    .iter()
+-                    .fold([0.0f32; 2], |a, v| [a[0] + v.0[0] / m, a[1] + v.0[1] / m]);
+-                for c in &cross {
+-                    segs.push((c.0, mid, c.1, c.2));
+-                }
+-            }
++const PATCH_PITCH: f32 = 10.0;
++
++/// Round pools packed close, one in each unit cell (a lace's open water):
++/// how far (cell units) (u, v) lies outside the nearest pool's rim
++/// (negative in a pool). Pools of every size (radius 0.2 to 0.58 plus
++/// `grow`), so the foam left between them is a net of curving walls, thin
++/// between two pools, thick knots where three meet, gone where two pools run
++/// into one.
++fn pools(u: f32, v: f32, grow: f32, seed: u32) -> f32 {
++    let (xi, yi) = (u.floor() as i32, v.floor() as i32);
++    let mut best = f32::MAX;
++    for j in -1..=1 {
++        for i in -1..=1 {
++            let (cx, cy) = (xi + i, yi + j);
++            let px = cx as f32 + 0.1 + 0.8 * noise::hash2(cx, cy, seed);
++            let py = cy as f32 + 0.1 + 0.8 * noise::hash2(cx, cy, seed ^ 0x5bd1_e995);
++            let h = noise::hash2(cx, cy, seed ^ 0x2f1);
++            let r = 0.2 + 0.38 * h * h + grow;
++            best = best.min(((px - u) * (px - u) + (py - v) * (py - v)).sqrt() - r);
+         }
+     }
+-    (segs, middles)
++    best
+ }
+ 
+-/// The site of the lace's cell (`cell` in its lattice).
+-fn web_point(cell: (i32, i32), seed: u32) -> [f32; 2] {
+-    let s = seed;
+-    [
+-        cell.0 as f32 + noise::hash2(cell.0, cell.1, s),
+-        cell.1 as f32 + noise::hash2(cell.0, cell.1, s ^ 0x5bd1_e995),
+-    ]
++/// The foam's own bands: each of [`LEVELS`] in its own tone.
++fn default_bands() -> Vec<(f32, usize)> {
++    LEVELS.iter().enumerate().map(|(i, &l)| (l, i)).collect()
+ }
+ 
+-/// The lace's cell a point of the cells' space lies in: its nearest site.
+-fn web_site(uv: [f32; 2], seed: u32) -> (i32, i32) {
+-    let (xi, yi) = (uv[0].floor() as i32, uv[1].floor() as i32);
+-    let mut best = (f32::MAX, (xi, yi));
+-    for j in -1..=1 {
+-        for i in -1..=1 {
+-            let c = (xi + i, yi + j);
+-            let p = web_point(c, seed);
+-            let d = (p[0] - uv[0]).powi(2) + (p[1] - uv[1]).powi(2);
+-            if d < best.0 {
+-                best = (d, c);
+-            }
+-        }
+-    }
+-    best.1
+-}
++/// Where the streaks start (m back): just behind the fresh patch's dense
++/// band, so they grow out of its broken back edge.
++const STREAK_D0: f32 = 2.0;
++/// ...and how far back their filled bodies reach (m); further back they
++/// are lines.
++const BAND_D1: f32 = 16.0;
++/// The streaks' bodies' tones: from each thickness up, in that tone.
++const BAND_TONES: [(f32, usize); 3] = [(0.06, 1), (0.32, 5), (0.66, 8)];
++
++/// Every line the streaks are drawn along: the field's slot in a grid node
++/// ([`strands`]: 2 the crest lines, 3 the far ripple lines, 4 the loops),
++/// its level and what it is.
++const LINES: [(usize, f32, Kind); 6] = [
++    (2, 0.0, Kind::Core),
++    (2, -0.07, Kind::Braid),
++    (2, 0.07, Kind::Braid),
++    (4, 0.0, Kind::Loop),
++    (3, -0.15, Kind::Faint),
++    (3, 0.15, Kind::Faint),
++];
+ 
+-/// The last of the foam, behind the lace web: faint, thin, broken lines
+-/// along the zero lines of two warped noises: long, sinuous crest lines
+-/// (stretched across the view, bent by the warp) and a finer net of lace
+-/// hugging them. They grow out of the lace web from about 7 m back, a
+-/// pixel to three wide and grey (the water shows through them), and break
+-/// off in gaps more and more further back until they fade out at `reach`;
+-/// widths are in screen pixels of the laid-out view, so a strand is as thin
+-/// seen across as seen along. One layer: never over the lace web.
++/// The foam behind the fresh patch, all of it lines of foam along the zero
++/// lines of smooth, warped noises (so every one of them curves, none of it
++/// straight): along each wave crest a streak, a lumpy white core of thick
++/// foam (knots 15 to 40 cm long, thinning to necks and gone here and there)
++/// over a wider grey film it fades into the water through, braided with
++/// thinner, broken strands either side of it (the water showing between
++/// them, as through the holes of a streak of foam); round the streaks, and
++/// everywhere close behind the fresh patch, a lace of curving loops of
++/// thread round small pools, thicker near the cores, breaking into dots;
++/// and over the far water
++/// faint, wavy, broken lines of old foam joining into arcs, fainter towards
++/// `reach`. Traced on one grid of rows about three pixels apart and columns
++/// about five (marching squares); widths are in screen pixels of the
++/// laid-out view, so a line is as thin seen across as seen along, and the
++/// streaks grey and thin with distance. One layer: never over the fresh
++/// patch's own foam.
+ fn strands(f: &Field, k: f32, tones: &mut Tones) {
+-    let d0 = 6.5;
+-    if f.lace <= 0.0 || d0 + 1.0 >= f.reach {
++    if f.lace <= 0.0 || STREAK_D0 + 1.0 >= f.reach {
+         return;
+     }
+-    // The grid the lines are traced on: about four pixels a row.
+-    let n = ((200.0 * k).round() as usize).max(16);
+-    let mut ds = vec![d0];
+-    let mut d = d0;
++    let n = ((320.0 * k).round() as usize).max(24);
++    let mut ds = vec![STREAK_D0];
++    let mut d = STREAK_D0;
+     while d < f.reach {
+-        d = (d + (4.0 * px(d).1 / k).max(0.01)).min(f.reach);
++        d = (d + (3.0 * px(d).1 / k).max(0.004)).min(f.reach);
+         ds.push(d);
+     }
+     let row = n + 1;
+@@ -2052,8 +1905,8 @@ fn strands(f: &Field, k: f32, tones: &mut Tones) {
+                 x,
+                 z,
+                 f.crest(wx, wz),
+-                f.lace_net(wx, wz),
+                 f.ripple_lines(wx, wz),
++                f.loops(wx, wz, d),
+             ]);
+         }
+     }
+@@ -2066,18 +1919,9 @@ fn strands(f: &Field, k: f32, tones: &mut Tones) {
+                 (j + 1) * row + i,
+             ]
+             .map(|q| at[q]);
+-            // The crest line, two side strands braided along it, the lace.
+-            for (which, lvl, kind) in [
+-                (2usize, 0.0, Kind::Crest),
+-                (2, -0.045, Kind::Side),
+-                (2, 0.045, Kind::Side),
+-                (3, 0.0, Kind::Lace),
+-                (4, -0.22, Kind::Faint),
+-                (4, 0.0, Kind::Faint),
+-                (4, 0.22, Kind::Faint),
+-            ] {
++            for (which, lvl, kind) in LINES {
+                 for (a, b) in zero_lines(&cs, which, lvl) {
+-                    strand(f, tones, a, b, kind);
++                    strand(f, tones, a, b, kind, lvl);
+                 }
+             }
+         }
+@@ -2087,9 +1931,12 @@ fn strands(f: &Field, k: f32, tones: &mut Tones) {
+ /// Which line a strand is part of.
+ #[derive(Clone, Copy, PartialEq)]
+ enum Kind {
+-    Crest,
+-    Side,
+-    Lace,
++    /// A streak's white core along a crest line.
++    Core,
++    /// The thinner strands braided either side of a core.
++    Braid,
++    /// The lace's loops round small pools.
++    Loop,
+     /// The faint, wavy lines of old foam all over the far water.
+     Faint,
+ }
+@@ -2117,86 +1964,112 @@ fn zero_lines(cs: &[[f32; 5]; 4], which: usize, lvl: f32) -> Vec<([f32; 2], [f32
+     }
+ }
+ 
+-/// One piece of a crest line or of the lace, from `a` to `b`.
+-fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
++/// One piece of a streak, loop or line, from `a` to `b` (`lvl`: the level
++/// of its field it lies on).
++fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind, lvl: f32) {
+     let s = f.seed;
+     let (x, z) = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]));
+     let d = f.back(z);
+     if x.abs() > 0.97 * f.spread(d) {
+         return;
+     }
++    // One layer: none over the fresh patch's own foam.
++    if d < f.patch_end() + 0.3 {
++        let [o, _, t] = f.at(x, z);
++        if o > -0.03 && t >= LEVELS[0] {
++            return;
++        }
++    }
++    if kind != Kind::Faint && d < BAND_D1 + 0.5 && f.band(x, z)[0] > -0.01 {
++        return;
++    }
++    if kind == Kind::Core && d < BAND_D1 - 3.0 {
++        return;
++    }
+     let (wx, wz) = f.warp(x, z);
+-    // They grow out of the lace web as it thins out.
+-    let grow = smoothstep(6.5, 8.5, d);
+     let fade = 1.0 - smoothstep(f.reach - 14.0, f.reach, d);
+-    let (w, dens) = if kind == Kind::Faint {
+-        // Short, broken pieces, most of them gone, fading in from 7 m back.
+-        let fb = 2.2 / (1.0 + 0.05 * d);
+-        let breaks = fbm(wx * fb * 2.0, wz * fb * 2.6, s ^ 0x56, 2);
+-        let here = smoothstep(-0.25, 0.1, fbm(wx * 0.18, wz * 0.5, s ^ 0x57, 2));
+-        let on = smoothstep(-0.06, 0.12, breaks) * here * smoothstep(7.0, 10.0, d);
+-        (1.3 * on, 0.45 * fade)
+-    } else if kind == Kind::Lace {
+-        // The lace only close to a crest line.
+-        let near = 1.0 - smoothstep(0.1, 0.3, f.crest(wx, wz).abs());
+-        let gap = (0.1 - 0.005 * d) - fbm(wx * 0.4, wz * 0.75, s ^ 0x53, 2);
+-        let on = smoothstep(0.0, 0.1, gap);
+-        // Broken into dashes as the crest lines are (below), more often.
+-        let fb = 3.0 / (1.0 + 0.06 * d);
+-        let breaks = fbm(wx * fb * 2.5, wz * fb * 3.0, s ^ 0x4e, 1);
+-        let w = (1.0 + 1.4 * fbm(wx * 0.6, wz * 1.0, s ^ 0x52, 2).max(0.0))
+-            * near
+-            * on
+-            * smoothstep(-0.2, 0.0, breaks)
+-            * (1.0 - smoothstep(14.0, 24.0, d));
+-        (w, (0.45 - 0.15 * smoothstep(8.0, 20.0, d)) * fade)
+-    } else {
+-        let clump = smoothstep(0.05, 0.45, fbm(wx * 0.35, wz * 0.7, s ^ 0x44, 3))
+-            * (1.0 - smoothstep(12.0, 30.0, d));
+-        let side = kind == Kind::Side;
+-        let gap = f.crest_gap(wx, wz, d)
+-            - 0.08
+-            - if side {
+-                0.12 + 0.25 * fbm(wx * 0.3, wz * 0.6, s ^ 0x45, 2)
+-            } else {
+-                0.0
+-            };
+-        // Broken into short dashes along its length too (pieces of a few
+-        // tens of centimetres near, a metre or so far back, a little over
+-        // half of the line left), never a long unbroken line.
+-        let fb = 2.5 / (1.0 + 0.06 * d);
+-        let beads = fbm(wx * fb, wz * 1.6 * fb, s ^ 0x4b, 2);
+-        // ...and gaps three times as often on top, so no run of it goes on
+-        // for metres.
+-        let breaks = fbm(wx * fb * 3.3, wz * fb * 4.0, s ^ 0x4d, 1);
+-        let on = smoothstep(0.0, 0.12, gap - 0.006 * (d - 15.0).max(0.0))
+-            * smoothstep(-0.06, 0.12, beads)
+-            * smoothstep(-0.3, -0.05, breaks);
+-        if side && d > 12.0 {
+-            return;
++    let grow = smoothstep(STREAK_D0, STREAK_D0 + 0.4, d)
++        * if kind == Kind::Core {
++            smoothstep(BAND_D1 - 3.0, BAND_D1, d)
++        } else {
++            1.0
++        };
++    // The streaks' own scales grow with distance, so their knots and gaps
++    // stay several pixels long on screen.
++    let q = 1.0 / (1.0 + 0.06 * d);
++    let on_crest = smoothstep(-0.1, 0.08, f.crest_gap(wx, wz, d) + 0.04);
++    let clump = smoothstep(0.05, 0.45, fbm(wx * 0.35, wz * 0.7, s ^ 0x44, 3));
++    // Knots of thick foam along a streak and thin necks between them.
++    let lump = (0.5 + 0.6 * fbm(wx * 4.5 * q, wz * 6.0 * q, s ^ 0x4b, 2)).clamp(0.0, 1.0);
++    let breaks = fbm(wx * 3.0 * q, wz * 4.0 * q, s ^ 0x4d, 1);
++    let far = smoothstep(8.0, 40.0, d);
++    let (w, dens, raise, film) = match kind {
++        Kind::Core => {
++            let on = on_crest * smoothstep(-0.38, -0.12, breaks);
++            let w = (1.0 + 4.0 * lump * lump + 1.0 * clump)
++                * (1.0 - 0.6 * smoothstep(14.0, 32.0, d))
++                * on;
++            let dens = (0.5 + 0.25 * lump + 0.08 * clump) * (1.0 - 0.45 * far) * (0.75 + 0.25 * on);
++            (w, dens, 0.0009, true)
++        }
++        Kind::Braid => {
++            let salt = if lvl > 0.0 { 0x46 } else { 0x47 } ^ ((lvl.abs() * 100.0) as u32);
++            let gate = smoothstep(-0.1, 0.2, fbm(wx * 2.4 * q, wz * 3.2 * q, s ^ salt, 2));
++            let outer = 0.8;
++            let w = (0.8 + 2.6 * lump)
++                * on_crest
++                * gate
++                * outer
++                * (0.5 + 0.5 * clump)
++                * (1.0 - smoothstep(9.0, 14.0, d));
++            let dens = (0.42 + 0.3 * lump) * (1.0 - 0.4 * far) * outer;
++            (w, dens, 0.0006, false)
++        }
++        Kind::Loop => {
++            // Round the streaks (12 to 60 cm either side of a crest line)
++            // and everywhere close behind the fresh patch.
++            let e = 0.08;
++            let gx = (f.crest_at(x + e, z) - f.crest_at(x - e, z)) / (2.0 * e);
++            let gz = (f.crest_at(x, z + e) - f.crest_at(x, z - e)) / (2.0 * e);
++            let off = f.crest(wx, wz).abs() / (gx * gx + gz * gz).sqrt().max(0.02);
++            let wide = 0.12 + 0.25 * (0.5 + 0.5 * fbm(wx * 0.3, wz * 0.55, s ^ 0x84, 2));
++            let near = 1.0 - smoothstep(0.35 * wide, wide, off);
++            let m = near * on_crest * (0.45 + 0.55 * clump) * (1.0 - smoothstep(10.0, 22.0, d));
++            if m < 0.12 {
++                return;
++            }
++            // Threads break into dots and short pieces.
++            let dots = fbm(wx * 9.0 * q, wz * 12.0 * q, s ^ 0x4f, 1);
++            let ring = if lvl > 0.0 { 0.85 } else { 1.0 };
++            let w = (0.75 + 2.0 * m * (0.5 + lump)) * smoothstep(-0.1, 0.15, dots) * ring;
++            let dens = (0.3 + 0.38 * m) * (1.0 - 0.3 * far);
++            (w, dens, 0.0003, false)
++        }
++        Kind::Faint => {
++            // Short, broken, wavy pieces joining into faint arcs, from 7 m
++            // back, fainter towards the reach.
++            let fb = 2.2 / (1.0 + 0.05 * d);
++            let br = fbm(wx * fb * 2.0, wz * fb * 2.6, s ^ 0x56, 2);
++            let here = smoothstep(-0.25, 0.1, fbm(wx * 0.18, wz * 0.5, s ^ 0x57, 2));
++            let on = smoothstep(-0.1, 0.12, br) * here * smoothstep(7.0, 10.0, d);
++            let soft = 0.5 + 0.5 * fbm(wx * 0.9, wz * 1.6, s ^ 0x59, 1);
++            (
++                (0.9 + 0.7 * soft) * on,
++                (0.3 + 0.18 * soft) * (1.0 - 0.35 * smoothstep(20.0, 48.0, d)),
++                0.0,
++                false,
++            )
+         }
+-        let w = (1.2 + 1.8 * clump)
+-            * (1.0 - 0.35 * smoothstep(14.0, 45.0, d))
+-            * on
+-            * if side { 0.6 } else { 1.0 };
+-        (
+-            w,
+-            (0.6 + 0.3 * clump)
+-                * (1.0 - 0.45 * smoothstep(8.0, 40.0, d))
+-                * fade
+-                * (0.6 + 0.4 * on)
+-                * if side { 0.8 } else { 1.0 },
+-        )
+     };
+     let w = w * grow * f.lace;
+     if w < 0.7 {
+         return;
+     }
+-    let lift = 0.0015 + 0.00025 * d;
+-    // Gently wavy: each end moved back or forward by a slow wave across
+-    // (two or three pixels on screen, about every 70), the same for the
+-    // next piece sharing that end, so a line wavers instead of running
+-    // ruler-straight.
++    let dens = dens * fade;
++    let lift = 0.0015 + 0.00025 * d + raise;
++    // Gently wavy further back: each end moved back or forward by a slow
++    // wave across (two or three pixels on screen), the same for the next
++    // piece sharing that end, so a line wavers instead of running straight.
+     let wave = |p: [f32; 2]| -> [f32; 2] {
+         let db = f.back(p[1]).max(1.0);
+         let k = 1.0 / (0.035 * db);
+@@ -2208,9 +2081,17 @@ fn strand(f: &Field, tones: &mut Tones, a: [f32; 2], b: [f32; 2], kind: Kind) {
+                 * fbm(p[0] * k, p[1] * 0.2 * k, s ^ 0x4c, 2),
+         ]
+     };
+-    // A grey, thin line the water shows through.
+-    if let Some(t) = Tones::tone_of(dens * 0.34) {
+-        tones.ribbon(t, wave(a), wave(b), w, lift, s);
++    let (a, b) = (wave(a), wave(b));
++    // A thick core over a wider grey film, its edge fading into the water
++    // through it.
++    if film
++        && w > 2.2
++        && let Some(t) = Tones::tone_of(0.3 * dens)
++    {
++        tones.ribbon(t.min(1), a, b, w + 2.5, lift - 0.0004, s);
++    }
++    if let Some(t) = Tones::tone_of(dens) {
++        tones.ribbon(t, a, b, w, lift, s);
+     }
+ }
+ 
+@@ -2267,12 +2148,29 @@ pub fn make(v: &Values, seed: u32) -> Output {
+         );
+         f.holes(k, &mut tones, &mut holes);
+         f.medium.discs(&f, &mut holes, &mut tones);
+-        if k > 0.75 {
+-            f.small.discs(&f, &mut holes, &mut tones);
+-        }
+         f.glints(k, &mut glints);
+     }
+-    lace_threads(&f, k, &mut tones);
++    // The streaks' bodies and the lace behind the fresh patch: rows about
++    // four pixels apart, columns about five.
++    let mut ds = vec![STREAK_D0];
++    let mut d = STREAK_D0;
++    while d < BAND_D1.min(f.reach) {
++        d = (d + (6.0 * px(d).1 / k).max(0.004)).min(BAND_D1.min(f.reach));
++        ds.push(d);
++    }
++    if f.lace > 0.0 && ds.len() > 1 {
++        // Four tones only (a grey film at its edges, two greys, white), so
++        // a grid cell is cut into few pieces.
++        tones.bands = BAND_TONES.to_vec();
++        tones.grid(
++            &f,
++            &ds,
++            ((230.0 * k).round() as usize).max(24),
++            &|x, z| f.band(x, z),
++            (0.0012, 0.00022),
++        );
++        tones.bands = default_bands();
++    }
+     strands(&f, k, &mut tones);
+     let mut parts = vec![Part::new(sea(f.half, v.density(), seed), water).material("glass")];
+     // The water in the fresh patch's holes a touch milky (the small bubbles

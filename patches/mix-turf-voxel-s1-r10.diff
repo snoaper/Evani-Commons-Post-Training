@@ -1,0 +1,286 @@
+diff --git a/crates/evani-grass/shaders/grass_draw.wgsl b/crates/evani-grass/shaders/grass_draw.wgsl
+index db610b99620998ed35d27f81ebe53368737e36c9..1edd5727ae8b959cf942f421750c25db94103056 100644
+--- a/crates/evani-grass/shaders/grass_draw.wgsl
++++ b/crates/evani-grass/shaders/grass_draw.wgsl
+@@ -298,8 +298,12 @@ fn fs_voxel(in: BladeOut) -> vec4<f32> {
+         let rim = 1.0 - smoothstep(0.0, w, in.lit.y - max(d.x, d.y));
+         let lip = max(1.0 - smoothstep(0.0, w, (1.0 - t) * in.info.z), 1.0 - smoothstep(0.0, w, in.lit.y - min(d.x, d.y)));
+         let fy = fract(in.world.y / vx);
+-        let ring = smoothstep(0.84, 0.98, fy) * 0.8 - (1.0 - smoothstep(0.0, 0.1, fy)) * 0.5;
+-        c = c * max(1.0 + 0.6 * in.lit.x * (mix(lip, rim, up) + ring * (1.0 - up)), 0.2);
++        let ring = smoothstep(0.8, 0.97, fy) - (1.0 - smoothstep(0.0, 0.12, fy)) * 0.7;
++        // (Each cube up a side its own soft step lighter or darker, so a
++        // column reads as small cubes stacked, not a smooth post.)
++        let cube = vec3<f32>(floor(in.world.xz / vx), floor(in.world.y / vx));
++        let own = (fract(sin(dot(cube, vec3<f32>(12.9898, 78.233, 37.719))) * 43758.5453) - 0.5) * 0.5;
++        c = c * max(1.0 + 0.6 * in.lit.x * (mix(lip, rim, up) + (ring + own) * (1.0 - up)), 0.2);
+     }
+     // Far off the blocks hand over to the sward as one surface (the carpet's
+     // own colour and light), so no line shows where they end.
+diff --git a/crates/evani-procedural-lib/src/turf.rs b/crates/evani-procedural-lib/src/turf.rs
+index 8a06ebb4ff8bcdfc30cd46cb577de49f7312bd18..69448862cc1ee0c29bb382636747e8a5f67e7d58 100644
+--- a/crates/evani-procedural-lib/src/turf.rs
++++ b/crates/evani-procedural-lib/src/turf.rs
+@@ -125,10 +125,10 @@ pub mod voxel {
+     pub const BURY: f32 = -1.0;
+     /// The cut sides' soil: the loam's cut tones multiplied by this (linear
+     /// red, green, blue), a warm mid brown.
+-    pub const TINT: [f32; 3] = [1.46, 1.57, 1.37];
++    pub const TINT: [f32; 3] = [1.58, 1.68, 1.4];
+     /// The top's worn soil: the loam's top tones multiplied by this (linear),
+     /// a deeper red-brown than the cut, the dry topsoil under the key light.
+-    pub const TOP_TINT: [f32; 3] = [1.18, 1.3, 0.94];
++    pub const TOP_TINT: [f32; 3] = [1.42, 1.78, 1.15];
+     /// A bevelled cube's face: how far its middle stands in from the cube's
+     /// edges (a share of the cube); the bevels between catch and lose the
+     /// light, so each cube of the cut and the worn soil reads on its own.
+@@ -152,6 +152,11 @@ pub mod voxel {
+     /// The paint bin the moss specks are drawn in (after the loam's twenty
+     /// tones).
+     const MOSS_BIN: usize = 20;
++    /// The deep shade under the sward, between the tufts' feet (sRGB): two
++    /// warm near-blacks, so a gap between tufts reads as their contact shade.
++    pub const SHADE: [[u8; 3]; 2] = [[50, 30, 16], [38, 23, 12]];
++    /// The paint bins the shade is drawn in (after the moss's).
++    const SHADE_BIN: usize = 21;
+ 
+     /// The soil laid at the turf's own tints over the default lay: what
+     /// `commons stats` counts.
+@@ -171,6 +176,8 @@ pub mod voxel {
+     fn paint(t: usize, tint: [f32; 3], top: [f32; 3]) -> Surface {
+         let (c, k) = if t == MOSS_BIN {
+             (MOSS, [1.0; 3])
++        } else if t >= SHADE_BIN {
++            (SHADE.get(t - SHADE_BIN).copied().unwrap_or(SHADE[0]), [1.0; 3])
+         } else {
+             (soil::voxel::TONES.get(t).copied().unwrap_or([60, 45, 40]), if t < 10 { top } else { tint })
+         };
+@@ -195,11 +202,11 @@ pub mod voxel {
+             // The worn top: dry soil in fine cubes, each its own step lighter
+             // or darker than the next (few broad dark areas), none of the
+             // ramp's near-black darks.
+-            return ((patch - 0.5) * 2.5 + 5.2 + (r - 0.5) * 4.6).round().clamp(2.0, 9.0) as usize;
++            return ((patch - 0.5) * 2.5 + 5.3 + (r - 0.5) * 3.6).round().clamp(3.0, 9.0) as usize;
+         }
+-        // The cut's cubes differ more, one from the next, than the top's: a
+-        // checker of light and shaded cubes, as a cut bank's clods.
+-        ((patch - 0.5) * 5.0 + 4.9 + (r - 0.5) * 7.0).round().clamp(0.0, 9.0) as usize + 10
++        // The cut's cubes: an even warm-brown grid, each a gentle step
++        // lighter or darker than the next, no tan or near-black ones.
++        ((patch - 0.5) * 3.0 + 5.0 + (r - 0.5) * 3.4).round().clamp(2.0, 8.0) as usize + 10
+     }
+ 
+     /// A quad `a b c d` (in order round it) facing `n`, wound so its front is
+@@ -237,9 +244,19 @@ pub mod voxel {
+         quad(m, [p(-i, -i, out), p(-half, -half, 0.0), p(half, -half, 0.0), p(i, -i, out)], tilt(v, -1.0));
+     }
+ 
+-    /// How proud cube `(a, b)`'s bevelled face on `side` stands (m).
++    /// How proud cube `(a, b)`'s bevelled face on `side` stands (m): the
++    /// worn top's cubes (side 0) half as much as the cut's, so the worn soil
++    /// lies flat.
+     fn proud(a: i32, b: i32, side: u32) -> f32 {
+-        (PROUD[0] + (PROUD[1] - PROUD[0]) * hash3(a, b, side as i32 + 50, SEED)) * CUBE
++        let k = if side == 0 { 0.5 } else { 1.0 };
++        (PROUD[0] + (PROUD[1] - PROUD[0]) * hash3(a, b, side as i32 + 50, SEED)) * CUBE * k
++    }
++
++    /// The soil under the sward (its top between the tufts' feet and its
++    /// steps): one of the [`SHADE`] bins, so a gap between tufts reads as
++    /// the shade at their feet, never as a brown line.
++    fn shade(a: i32, b: i32) -> usize {
++        SHADE_BIN + usize::from(hash3(a, b, 9, SEED) < 0.5)
+     }
+ 
+     /// The soil laid as the turf's slab: `CELLS` x `CELLS` cubes, `depth`
+@@ -257,7 +274,7 @@ pub mod voxel {
+         let d = depth.clamp(1, 20);
+         let n = CELLS as i32;
+         let (h, base, hc) = (SIDE * 0.5, d as f32 * CUBE, CUBE * 0.5);
+-        let mut bins: Vec<Mesh> = (0..=MOSS_BIN).map(|_| Mesh::default()).collect();
++        let mut bins: Vec<Mesh> = (0..SHADE_BIN + SHADE.len()).map(|_| Mesh::default()).collect();
+         let at = |i: i32| -h + i as f32 * CUBE;
+         let mid = |i: i32| -h + (i as f32 + 0.5) * CUBE;
+         let rise = |x: i32, z: i32| ground.rise(x, z);
+@@ -267,9 +284,16 @@ pub mod voxel {
+         for z in 0..n {
+             for x in 0..n {
+                 let y = y_of(rise(x, z).unwrap_or(0));
+-                let t = if ground.moss(x, z) { MOSS_BIN } else { tone(x, z, 0) };
++                let worn = ground.bare(x, z);
++                let t = if ground.moss(x, z) {
++                    MOSS_BIN
++                } else if worn {
++                    tone(x, z, 0)
++                } else {
++                    shade(x, z)
++                };
+                 let Some(m) = bins.get_mut(t) else { continue };
+-                if ground.bare(x, z) {
++                if worn {
+                     bevelled(m, [mid(x), y, mid(z)], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0], hc, proud(x, z, 0));
+                 } else {
+                     quad(m, [[at(x), y, at(z)], [at(x + 1), y, at(z)], [at(x + 1), y, at(z + 1)], [at(x), y, at(z + 1)]], [0.0, 1.0, 0.0]);
+@@ -277,8 +301,8 @@ pub mod voxel {
+             }
+         }
+         // The steps: a cell's side over a lower neighbour, from the
+-        // neighbour's top up to its own, in its top's tone (the light alone
+-        // shades it, never a near-black edge).
++        // neighbour's top up to its own, in its top's tone (the worn soil's,
++        // or the shade under the sward).
+         for z in 0..n {
+             for x in 0..n {
+                 let r = rise(x, z).unwrap_or(0);
+@@ -298,7 +322,8 @@ pub mod voxel {
+                         let (a0, a1) = (at(x), at(x + 1));
+                         [[a0, y0, p], [a1, y0, p], [a1, y1, p], [a0, y1, p]]
+                     };
+-                    if let Some(m) = bins.get_mut(tone(x, z, 0)) {
++                    let t = if ground.bare(x, z) { tone(x, z, 0) } else { shade(x, z) };
++                    if let Some(m) = bins.get_mut(t) {
+                         quad(m, q, normal);
+                     }
+                 }
+@@ -335,7 +360,7 @@ pub mod voxel {
+             ("material.grass.lawn.height_var", F32(0.55)),
+             ("material.grass.lawn.width", F32(CUBE)),
+             ("material.grass.lawn.density", F32(520.0)),
+-            ("material.grass.lawn.root", Color([0.09, 0.115, 0.016])),
++            ("material.grass.lawn.root", Color([0.11, 0.138, 0.02])),
+             ("material.grass.lawn.tip", Color([0.265, 0.313, 0.05])),
+             ("material.grass.lawn.dry", Color([0.36, 0.4, 0.06])),
+             ("material.grass.lawn.dryness", F32(0.03)),
+@@ -346,7 +371,7 @@ pub mod voxel {
+             ("material.grass.lawn.patch_hue", F32(0.0)),
+             ("material.grass.lawn.clump_tone", F32(1.0)),
+             ("material.grass.lawn.root_dark", F32(0.3)),
+-            ("material.grass.ao", F32(0.85)),
++            ("material.grass.ao", F32(0.5)),
+         ];
+         let mut r = crate::wrapped::short_grass_recipe(super::VOXEL);
+         for (name, v) in laid {
+@@ -461,9 +486,9 @@ pub mod voxel {
+         /// gentle rolls between, in half-cube steps, easing off before the
+         /// cut.
+         pub swell: f32,
+-        /// How much of the rim has tufts hanging over the cut, nought to two
+-        /// cubes down its side, in runs with gaps where the wall's top edge
+-        /// shows (0..1).
++        /// How much of the rim has tufts hanging over the cut, half a cube
++        /// to two cubes down its side, in runs with gaps where the wall's top
++        /// edge shows (0..1).
+         pub drape: f32,
+     }
+ 
+@@ -738,17 +763,18 @@ pub mod voxel {
+         for k in 0..n * n {
+             let (i, j) = (k % n, k / n);
+             let (x, z) = centre(k);
+-            let rim = i == 0 || j == 0 || i + 1 == n || j + 1 == n;
+             let (swell, w, _) = cells.get(k).copied().unwrap_or((0, 1.0, 0));
+             let level = cap.get(k).map_or(swell, |c| if *c < swell as f32 { c.floor() as i32 } else { swell });
++            // (In from the cut the ground rises at most half a cube every two
++            // cells, so no cube-high step shows behind the rim's row.)
++            let e = i.min(j).min(n - 1 - i).min(n - 1 - j) as i32;
++            let level = level.min(e / 2);
+             let step = STEP;
+             if w < 0.0 {
+-                // Worn soil: open and flat, a rare cube raised half a cube,
+-                // specks of moss.
+-                let h = hash3(i as i32, j as i32, 31, SCATTER_SEED);
+-                let relief = i32::from(!rim && h < 0.012);
+-                g.rise[k] = level + relief;
+-                g.moss[k] = relief == 0 && hash3(i as i32, j as i32, 32, SCATTER_SEED) < 0.05;
++                // Worn soil: open and flat at the patch's level, specks of
++                // moss.
++                g.rise[k] = level;
++                g.moss[k] = hash3(i as i32, j as i32, 32, SCATTER_SEED) < 0.05;
+                 continue;
+             }
+             g.rise[k] = level;
+@@ -793,9 +819,10 @@ pub mod voxel {
+     /// lifted by the sward's swells, never over the soil's top; under the
+     /// floor ([`BURY`]) where the soil is bare. On the ring round the slab,
+     /// in runs along the rim (`drape` of it, beside the sward), the columns
+-    /// hang from the rim's own tuft to two cubes under it, tuft by tuft, so
+-    /// the rim's tufts lip over the edge, irregular and never taller than
+-    /// the sward; elsewhere there, buried, and the wall's top edge shows. With `n` = 2 x
++    /// hang half a cube to two cubes down the cut, tuft by tuft, so the
++    /// rim's tufts lip over the edge, irregular and never taller than the
++    /// rim's own tuft; elsewhere there, buried, and the wall's top edge
++    /// shows. With `n` = 2 x
+     /// [`GRASS_CELLS`] + 1 (129) the samples fall on the cells' middles and
+     /// edges, so no column stands between two cells' heights. `tops` from
+     /// [`tops`].
+@@ -824,21 +851,23 @@ pub mod voxel {
+                 if run > lay.drape.clamp(0.0, 1.0) {
+                     return BURY;
+                 }
+-                // (Hung from the rim's own tuft, nought to two cubes lower, a
+-                // tuft to the next: never taller than the sward behind it.)
++                // (Hung half a cube to two cubes down the cut, most about a
++                // cube, a tuft to the next; never taller than the rim's own
++                // tuft behind it, and where that stands too low to hang from,
++                // none: the wall's top edge shows.)
+                 let h = hash3(along, side, 42, SCATTER_SEED);
+-                let hang = if h < 0.3 {
+-                    0.0
+-                } else if h < 0.6 {
++                let drop = if h < 0.2 {
+                     1.0
+-                } else if h < 0.8 {
++                } else if h < 0.6 {
+                     2.0
+-                } else if h < 0.92 {
++                } else if h < 0.85 {
+                     3.0
+                 } else {
+                     4.0
+                 };
+-                up.map_or(BURY, |up| (top - lay.sink + up).min(top) - hang * STEP)
++                let rim = up.map_or(BURY, |up| (top - lay.sink + up).min(top));
++                let y = (top - drop * STEP).min(rim);
++                if y < top - 4.0 * STEP - 1e-5 { BURY } else { y }
+             })
+             .collect();
+         let n = n.clamp(2, 129);
+@@ -1292,9 +1321,9 @@ mod voxel_tests {
+             assert_eq!(s.is_none(), y == BURY, "cell {k}");
+         }
+         // The ring: about half the rim's tufts hang over the cut, in runs
+-        // with gaps where the wall's top edge shows, each from the rim's own
+-        // tuft (never taller than the sward behind it) to two cubes under it,
+-        // the hang varying tuft to tuft.
++        // with gaps where the wall's top edge shows, each half a cube to two
++        // cubes down the cut (never more) and never taller than the rim's own
++        // tuft behind it, the hang varying tuft to tuft.
+         let level = DEPTH as f32 * CUBE;
+         let at = |i: usize, j: usize| g[(2 * j + 1) * 129 + 2 * i + 1];
+         let last = GRASS_CELLS - 1;
+@@ -1302,11 +1331,11 @@ mod voxel_tests {
+             .flat_map(|k| [((k, 0), (k, 1)), ((k, last), (k, last - 1)), ((0, k), (1, k)), ((last, k), (last - 1, k))])
+             .map(|((i, j), (ri, rj))| (at(i, j), at(ri, rj)))
+             .collect();
+-        let hung: Vec<f32> = ring.iter().filter(|(y, _)| *y != BURY).map(|(y, rim)| (rim - y) / STEP).collect();
++        let hung: Vec<f32> = ring.iter().filter(|(y, _)| *y != BURY).map(|(y, _)| (level - y) / STEP).collect();
+         println!("turf-drape {} of {}", hung.len(), ring.len());
+         assert!(hung.len() * 5 > ring.len() * 2 && hung.len() * 5 < ring.len() * 4, "{}", hung.len());
+-        assert!(ring.iter().all(|(y, rim)| *y == BURY || (*y <= rim + 1e-5 && *y >= rim - CUBE * 2.0 - 1e-5 && *y <= level + 1e-5)));
+-        let kinds = [0.0_f32, 1.0, 2.0, 3.0, 4.0].iter().filter(|d| hung.iter().any(|h| (h - **d).abs() < 1e-3)).count();
++        assert!(ring.iter().all(|(y, rim)| *y == BURY || (*y <= rim + 1e-5 && *y >= level - CUBE * 2.0 - 1e-5 && *y <= level - STEP + 1e-5)));
++        let kinds = [1.0_f32, 2.0, 3.0, 4.0].iter().filter(|d| hung.iter().any(|h| (h - **d).abs() < 1e-3)).count();
+         assert!(kinds >= 4, "the hang varies: {hung:?}");
+     }
+ 
+diff --git a/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs b/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs
+index ff6d954aa733d9078a253b770f100125c4443b91..367f3a1f589a3fca4493777c9fdd75f999d7f6db 100644
+--- a/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs
++++ b/examples/proc-field/kits/evani-kit-proc-field/src/turf.rs
+@@ -1,5 +1,5 @@
+ //! Turf's live scene (feature `turf`, Evani.commons column 87, Turf in the
+-//! Voxel style, rounds 4 to 9, 2026-11-26): a mix, laid as an assembly of
++//! Voxel style, rounds 4 to 10, 2026-11-26): a mix, laid as an assembly of
+ //! its finished parts by the library's `turf` (docs/ASSET_STUDIO_GUIDE.md
+ //! "Mixes: built as an assembly"), as its reference shows it: a square slab of
+ //! voxel turf, a low, gently swelling sward of short grass over red-brown
