@@ -57,3 +57,9 @@ To rebuild the task files from the records, run `python scripts/prepare.py --out
 The source files are selected snapshots of procedural generators, scene code and shaders. Rendering them requires the corresponding engine and dependencies. This is a dataset for post-training and evaluation. No trained checkpoint is included.
 
 Released under the [MIT License](LICENSE) by Chris Pearson. See the [data card](DATA_CARD.md) for the selection rules, split design, schema and limitations.
+
+## Project governance
+
+[Chris Pearson (@snoaper)](https://github.com/snoaper) is the sole maintainer of this official repository. He sets the project's direction, decides which contributions to merge, appoints maintainers and publishes official releases.
+
+Community contributions are welcome. You can fork this dataset, maintain your own version and share it under the [MIT License](LICENSE). Independent forks are unofficial unless Chris explicitly endorses them.
